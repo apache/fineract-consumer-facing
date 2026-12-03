@@ -36,6 +36,7 @@ import feign.FeignException;
 import feign.Request;
 import feign.Response;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
@@ -47,6 +48,7 @@ import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
 import org.apache.fineract.consumer.infrastructure.access.data.ResourceType;
 import org.apache.fineract.consumer.infrastructure.access.service.AccessPolicyEvaluator;
 import org.apache.fineract.consumer.infrastructure.fineractclient.data.LoanPayoffData;
+import org.apache.fineract.consumer.infrastructure.fineractclient.service.BusinessDateFineractClient;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.TransferFineractClient;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.AccountTransferRequest;
 import org.apache.fineract.consumer.infrastructure.idempotency.service.IdempotencyKeyDeriver;
@@ -129,6 +131,9 @@ class TransfersCommandServiceImplTest {
 
     @Mock
     private IdempotencyKeyHolder idempotencyKeyHolder;
+
+    @Mock
+    private BusinessDateFineractClient businessDateFineractClient;
 
     @InjectMocks
     private TransfersCommandServiceImpl service;
@@ -574,6 +579,29 @@ class TransfersCommandServiceImplTest {
         assertThat(sent.getLocale()).isEqualTo(TransferConstants.LOCALE);
         assertThat(sent.getDateFormat()).isEqualTo(TransferConstants.DATE_FORMAT);
         assertThat(sent.getTransferDescription()).isEqualTo(TransferConstants.DEFAULT_DESCRIPTION);
+    }
+
+    @Test
+    void confirmDatesTheTransferWithFineractsTodayRatherThanTheBffClock() {
+        LocalDate fineractToday = LocalDate.now().minusDays(3);
+        when(stepUpTokenService.actionFingerprint(
+                TransferConstants.ENDPOINT, FROM_SAVINGS_ID, TO_SAVINGS_ID, TransferConstants.SAVINGS_TYPE_CODE, AMOUNT))
+                .thenReturn(ACTION_FINGERPRINT);
+        when(stepUpTokenService.verify(STEP_UP_TOKEN, PUBLIC_ID, DEVICE_FINGERPRINT, ACTION_FINGERPRINT)).thenReturn(true);
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiariesQueryService.findActiveByAccount(USER_ID, TO_SAVINGS_ID))
+                .thenReturn(Optional.of(beneficiary(BENEFICIARY_LIMIT_ABOVE_AMOUNT)));
+        when(transferFineractClient.getClientOfficeId(CLIENT_ID)).thenReturn(CALLER_OFFICE_ID);
+        when(transferFineractClient.getSavingsAccountClientId(TO_SAVINGS_ID)).thenReturn(DEST_CLIENT_ID);
+        when(transferFineractClient.getClientOfficeId(DEST_CLIENT_ID)).thenReturn(DEST_OFFICE_ID);
+        when(businessDateFineractClient.today()).thenReturn(fineractToday);
+        stubTransferCreated();
+
+        service.confirm(jwt(), confirmSavingsCommand());
+
+        ArgumentCaptor<AccountTransferRequest> request = ArgumentCaptor.forClass(AccountTransferRequest.class);
+        verify(transferFineractClient).createAccountTransfer(request.capture());
+        assertThat(request.getValue().getTransferDate()).isEqualTo(fineractToday.toString());
     }
 
     @Test
