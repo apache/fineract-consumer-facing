@@ -6,7 +6,7 @@ This section describes the developer workflow for the consumer-facing BFF (backe
 
 * JDK 21. The Gradle build declares a Java toolchain of 21 in `consumer/build.gradle`, and CI builds with JDK 21. Gradle itself is provided by the checked-in wrapper (`./gradlew`, Gradle 8.14.4), so no separate Gradle install is needed.
 * Docker with Compose v2. Every backend test run starts the full stack (BFF, Fineract, two PostgreSQL databases, Valkey, Mailpit) with `docker compose`.
-* Node 22 and npm 10 or newer for the frontend. `frontend/package.json` pins `"node": ">=22.0.0 <23.0.0"`, and `frontend/.nvmrc` contains `22`.
+* Node 22 (22.22.3 or newer, the minimum Angular 22 supports) and npm 10 or newer for the frontend. `frontend/package.json` pins `"node": ">=22.22.3 <23.0.0"`, and `frontend/.nvmrc` contains `22`.
 * `openssl`, used once to generate the development JWT signing key.
 
 Before the first backend stack start, generate the development JWT signing key (a JSON Web Token is the signed access token the BFF issues to clients; the stack mounts this key into the BFF container):
