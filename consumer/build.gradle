@@ -106,7 +106,7 @@ dependencies {
 	testImplementation 'io.github.openfeign:feign-okhttp'
 	testImplementation 'io.github.openfeign:feign-jackson'
 	testImplementation 'io.github.openfeign:feign-slf4j'
-	testImplementation 'org.openapitools:jackson-databind-nullable:0.2.6'
+	testImplementation 'org.openapitools:jackson-databind-nullable:0.2.13'
 	testCompileOnly 'org.projectlombok:lombok'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
