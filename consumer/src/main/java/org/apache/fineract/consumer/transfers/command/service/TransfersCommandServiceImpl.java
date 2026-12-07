@@ -29,6 +29,7 @@ import org.apache.fineract.consumer.beneficiaries.query.data.BeneficiaryQueryDat
 import org.apache.fineract.consumer.beneficiaries.query.service.BeneficiariesQueryService;
 import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
 import org.apache.fineract.consumer.infrastructure.access.data.ResourceType;
+import org.apache.fineract.consumer.infrastructure.fineractclient.service.BusinessDateFineractClient;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.FineractCaller;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.TransferFineractClient;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.AccountTransferRequest;
@@ -75,6 +76,7 @@ public class TransfersCommandServiceImpl implements TransfersCommandService {
     private final StepUpTokenService stepUpTokenService;
     private final TransferFineractClient transferFineractClient;
     private final IdempotencyKeyHolder idempotencyKeyHolder;
+    private final BusinessDateFineractClient businessDateFineractClient;
 
     @Override
     public TransferChallengeCommandData initiate(Jwt jwt, InitiateTransferCommand command) {
@@ -143,6 +145,8 @@ public class TransfersCommandServiceImpl implements TransfersCommandService {
                 toOfficeId = call(() -> transferFineractClient.getClientOfficeId(destinationClientId));
             }
 
+            LocalDate transferDate = resolveToday();
+
             AccountTransferRequest request = new AccountTransferRequest()
                     .fromOfficeId(String.valueOf(callerOfficeId))
                     .fromClientId(String.valueOf(callerClientId))
@@ -153,7 +157,7 @@ public class TransfersCommandServiceImpl implements TransfersCommandService {
                     .toAccountId(String.valueOf(command.getToAccountId()))
                     .toAccountType(toLoan ? TransferConstants.LOAN_TYPE_CODE : TransferConstants.SAVINGS_TYPE_CODE)
                     .transferAmount(command.getAmount().toPlainString())
-                    .transferDate(LocalDate.now().toString())
+                    .transferDate(transferDate.toString())
                     .dateFormat(TransferConstants.DATE_FORMAT)
                     .locale(TransferConstants.LOCALE)
                     .transferDescription(TransferConstants.DEFAULT_DESCRIPTION);
@@ -172,6 +176,13 @@ public class TransfersCommandServiceImpl implements TransfersCommandService {
         } finally {
             idempotencyKeyHolder.clear();
         }
+    }
+
+    // Fineract rejects a transfer dated after its own today, which can be behind the BFF's clock (business date,
+    // tenant time zone).
+    private LocalDate resolveToday() {
+        LocalDate date = call(businessDateFineractClient::today);
+        return date != null ? date : LocalDate.now();
     }
 
     private UUID publicId(Jwt jwt) {
