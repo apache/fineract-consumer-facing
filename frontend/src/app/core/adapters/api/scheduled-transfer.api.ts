@@ -51,6 +51,11 @@ export const SCHEDULED_TRANSFER_FREQUENCIES: readonly ScheduledTransferFrequency
 
 export { SCHEDULED_TRANSFERS_DISABLED_CODE } from './scheduled-transfer-codes';
 
+export interface ScheduledTransferRunsFilter {
+  fromDate?: string;
+  toDate?: string;
+}
+
 /**
  * Weekly or monthly transfers that Fineract runs as standing instructions. Setting one up and
  * cancelling one are two-step, OTP-confirmed commands.
@@ -61,6 +66,7 @@ export interface ScheduledTransferApi {
     publicId: string,
     page: number,
     size: number,
+    filter?: ScheduledTransferRunsFilter,
   ): Observable<Page<ScheduledTransferRunQueryData>>;
   initiate(
     request: InitiateScheduledTransferCommandRequest,

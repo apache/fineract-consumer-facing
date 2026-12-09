@@ -302,6 +302,10 @@
     },
     "runs": {
       "title": "Run history",
+      "windowDefault": "Runs from {{from}} to today (last 12 months)",
+      "windowRange": "Runs from {{from}} to {{to}}",
+      "showOlderCta": "Show older runs",
+      "showNewerCta": "Show newer runs",
       "empty": "No runs yet.",
       "status": {
         "label": "Result",
