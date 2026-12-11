@@ -147,8 +147,9 @@ describe('ScheduledTransferDetailComponent', () => {
 
     expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10, {
       fromDate: '2029-01-15',
-      toDate: '2030-01-15',
     });
+    const filter = loadRuns.mock.calls[0][3] as Record<string, unknown>;
+    expect(Object.keys(filter)).toEqual(['fromDate']);
   });
 
   it('shows a failed run with its status and no amount', async () => {
@@ -171,7 +172,6 @@ describe('ScheduledTransferDetailComponent', () => {
     expect(text(fixture)).not.toContain('scheduledTransfers.detail.cancelCta');
     expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10, {
       fromDate: '2029-01-15',
-      toDate: '2030-01-15',
     });
   });
 
@@ -253,7 +253,6 @@ describe('ScheduledTransferDetailComponent', () => {
     clickButton(fixture, 'Show newer runs');
     expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 0, 10, {
       fromDate: '2029-01-15',
-      toDate: '2030-01-15',
     });
     expect(text(fixture)).toContain('Runs from Jan 15, 2029 to today (last 12 months)');
   });

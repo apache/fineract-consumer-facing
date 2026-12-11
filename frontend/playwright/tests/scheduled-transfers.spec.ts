@@ -263,7 +263,7 @@ test('details: shows the 12-month default window, loads an earlier window and pa
     const toDate = url.searchParams.get('toDate');
     seenQueries.push({ page: pageParam, fromDate, toDate });
 
-    if (toDate === today) {
+    if (toDate === null) {
       return route.fulfill(
         json({
           content: [{ date: today, status: 'SUCCEEDED', amount: 50 }],
@@ -330,9 +330,48 @@ test('details: shows the 12-month default window, loads an earlier window and pa
   await expect(page.getByText(/Runs from .+ to today \(last 12 months\)/)).toBeVisible();
 
   expect(seenQueries).toEqual([
-    { page: '0', fromDate: defaultFrom, toDate: today },
+    { page: '0', fromDate: defaultFrom, toDate: null },
     { page: '0', fromDate: olderFrom, toDate: olderTo },
     { page: '1', fromDate: olderFrom, toDate: olderTo },
-    { page: '0', fromDate: defaultFrom, toDate: today },
+    { page: '0', fromDate: defaultFrom, toDate: null },
   ]);
+});
+
+test('details: the default view still shows a run dated after the browser date', async ({
+  page,
+}) => {
+  await mockSession(page);
+  await mockList(page, () => [
+    {
+      publicId: PUBLIC_ID,
+      fromAccountId: 1,
+      toAccountId: 2,
+      amount: 50,
+      frequency: 'MONTHLY',
+      startDate: '2024-01-15',
+    },
+  ]);
+
+  // The tenant's date is ahead of the browser's, so its newest run is "in the future" here.
+  const aheadOfBrowser = addDays(isoToday(), 1);
+  const runs = [{ date: aheadOfBrowser, status: 'SUCCEEDED', amount: 75 }];
+
+  // Mirrors the BFF: a toDate keeps only runs on or before it; no toDate leaves the end open.
+  await page.route(`**/api/v1/scheduled-transfers/${PUBLIC_ID}/runs**`, route => {
+    const toDate = new URL(route.request().url()).searchParams.get('toDate');
+    const content = toDate ? runs.filter(run => run.date <= toDate) : runs;
+    return route.fulfill(
+      json({
+        content,
+        page: 0,
+        size: 10,
+        totalElements: content.length,
+        totalPages: content.length > 0 ? 1 : 0,
+      }),
+    );
+  });
+
+  await page.goto(`/transfers/scheduled/${PUBLIC_ID}`);
+
+  await expect(page.getByText('75.00')).toBeVisible();
 });

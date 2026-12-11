@@ -216,4 +216,13 @@ describe('ScheduledTransfersStore', () => {
     expect(store.runs()).toEqual([]);
     expect(store.runsLoading()).toBe(false);
   });
+
+  it('loadRuns sends only fromDate for the default window, leaving the end open', () => {
+    store.loadRuns(PUBLIC_ID, 0, 10, { fromDate: '2029-01-15' });
+
+    const req = controller.expectOne((r) => r.url === `${BASE}/${PUBLIC_ID}/runs`);
+    expect(req.request.params.get('fromDate')).toBe('2029-01-15');
+    expect(req.request.params.has('toDate')).toBe(false);
+    req.flush({ content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 });
+  });
 });
