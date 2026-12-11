@@ -58,13 +58,14 @@ const RUN_WINDOW_MONTHS = 12;
 
 interface RunsWindow {
   readonly fromDate: string;
-  readonly toDate: string;
+  readonly toDate: string | undefined;
   readonly isDefault: boolean;
 }
 
 function runsWindowForStep(anchorIso: string, step: number): RunsWindow {
-  let toDate = anchorIso;
-  let fromDate = subtractMonths(toDate, RUN_WINDOW_MONTHS);
+  // Default window: open at the end, so the BFF applies Fineract's own current date.
+  let toDate: string | undefined;
+  let fromDate = subtractMonths(anchorIso, RUN_WINDOW_MONTHS);
   for (let index = 0; index < step; index++) {
     toDate = addDays(fromDate, -1);
     fromDate = subtractMonths(toDate, RUN_WINDOW_MONTHS);
@@ -313,10 +314,10 @@ export class ScheduledTransferDetailComponent {
   );
   protected readonly runsWindowFrom = computed(() => this.runsWindow().fromDate);
   protected readonly runsWindowTo = computed(() => this.runsWindow().toDate);
-  private readonly runsFilter = computed<ScheduledTransferRunsFilter>(() => ({
-    fromDate: this.runsWindowFrom(),
-    toDate: this.runsWindowTo(),
-  }));
+  private readonly runsFilter = computed<ScheduledTransferRunsFilter>(() => {
+    const { fromDate, toDate } = this.runsWindow();
+    return toDate ? { fromDate, toDate } : { fromDate };
+  });
 
   /** The transfer when it is still active. Ended or cancelled ones keep only their run history. */
   protected readonly transfer = computed(() =>
