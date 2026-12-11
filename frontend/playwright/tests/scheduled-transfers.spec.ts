@@ -19,6 +19,7 @@
 
 import { type Page, type Request } from '@playwright/test';
 
+import { addDays, isoToday, subtractMonths } from '../../src/app/shared/utils/date';
 import { expect, test } from '../support/fixtures';
 import { JSON_CONTENT_TYPE } from './constants';
 
@@ -27,13 +28,7 @@ const LIST_PATH = '/api/v1/scheduled-transfers';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function tomorrow(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + 1);
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('-');
+  return addDays(isoToday(), 1);
 }
 
 function json(body: unknown, status = 200) {
@@ -238,4 +233,145 @@ test('feature off: the list says so in place, with no toast and nothing to set u
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Set up a scheduled transfer' })).toHaveCount(0);
   await expect(page.locator('ion-toast')).toHaveCount(0);
+});
+
+test('details: shows the 12-month default window, loads an earlier window and pages inside it', async ({
+  page,
+}) => {
+  await mockSession(page);
+  await mockList(page, () => [
+    {
+      publicId: PUBLIC_ID,
+      fromAccountId: 1,
+      toAccountId: 2,
+      amount: 50,
+      frequency: 'MONTHLY',
+      startDate: '2024-01-15',
+    },
+  ]);
+
+  const today = isoToday();
+  const defaultFrom = subtractMonths(today, 12);
+  const olderTo = addDays(defaultFrom, -1);
+  const olderFrom = subtractMonths(olderTo, 12);
+
+  const seenQueries: Array<{ page: string | null; fromDate: string | null; toDate: string | null }> = [];
+  await page.route(`**/api/v1/scheduled-transfers/${PUBLIC_ID}/runs**`, route => {
+    const url = new URL(route.request().url());
+    const pageParam = url.searchParams.get('page');
+    const fromDate = url.searchParams.get('fromDate');
+    const toDate = url.searchParams.get('toDate');
+    seenQueries.push({ page: pageParam, fromDate, toDate });
+
+    if (toDate === null) {
+      return route.fulfill(
+        json({
+          content: [{ date: today, status: 'SUCCEEDED', amount: 50 }],
+          page: 0,
+          size: 10,
+          totalElements: 1,
+          totalPages: 1,
+        }),
+      );
+    }
+
+    if (pageParam === '1') {
+      return route.fulfill(
+        json({
+          content: [{ date: olderFrom, status: 'FAILED' }],
+          page: 1,
+          size: 10,
+          totalElements: 11,
+          totalPages: 2,
+        }),
+      );
+    }
+
+    return route.fulfill(
+      json({
+        content: Array.from({ length: 10 }, () => ({
+          date: olderTo,
+          status: 'SUCCEEDED',
+          amount: 50,
+        })),
+        page: 0,
+        size: 10,
+        totalElements: 11,
+        totalPages: 2,
+      }),
+    );
+  });
+
+  await page.goto(`/transfers/scheduled/${PUBLIC_ID}`);
+
+  await expect(page.getByText(/Runs from .+ to today \(last 12 months\)/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show newer runs' })).toHaveCount(0);
+
+  const mediumDate = (iso: string): string =>
+    new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${iso}T00:00:00Z`));
+
+  await page.getByRole('button', { name: 'Show older runs' }).click();
+  await expect(
+    page.getByText(`Runs from ${mediumDate(olderFrom)} to ${mediumDate(olderTo)}`),
+  ).toBeVisible();
+  await expect(page.getByText('Showing 1–10 of 11')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show newer runs' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Showing 11–11 of 11')).toBeVisible();
+  await expect(page.locator('tr', { hasText: 'Failed' })).toContainText('—');
+
+  await page.getByRole('button', { name: 'Show newer runs' }).click();
+  await expect(page.getByText(/Runs from .+ to today \(last 12 months\)/)).toBeVisible();
+
+  expect(seenQueries).toEqual([
+    { page: '0', fromDate: defaultFrom, toDate: null },
+    { page: '0', fromDate: olderFrom, toDate: olderTo },
+    { page: '1', fromDate: olderFrom, toDate: olderTo },
+    { page: '0', fromDate: defaultFrom, toDate: null },
+  ]);
+});
+
+test('details: the default view still shows a run dated after the browser date', async ({
+  page,
+}) => {
+  await mockSession(page);
+  await mockList(page, () => [
+    {
+      publicId: PUBLIC_ID,
+      fromAccountId: 1,
+      toAccountId: 2,
+      amount: 50,
+      frequency: 'MONTHLY',
+      startDate: '2024-01-15',
+    },
+  ]);
+
+  // The tenant's date is ahead of the browser's, so its newest run is "in the future" here.
+  const aheadOfBrowser = addDays(isoToday(), 1);
+  const runs = [{ date: aheadOfBrowser, status: 'SUCCEEDED', amount: 75 }];
+
+  // Mirrors the BFF: a toDate keeps only runs on or before it; no toDate leaves the end open.
+  await page.route(`**/api/v1/scheduled-transfers/${PUBLIC_ID}/runs**`, route => {
+    const toDate = new URL(route.request().url()).searchParams.get('toDate');
+    const content = toDate ? runs.filter(run => run.date <= toDate) : runs;
+    return route.fulfill(
+      json({
+        content,
+        page: 0,
+        size: 10,
+        totalElements: content.length,
+        totalPages: content.length > 0 ? 1 : 0,
+      }),
+    );
+  });
+
+  await page.goto(`/transfers/scheduled/${PUBLIC_ID}`);
+
+  await expect(page.getByText('75.00')).toBeVisible();
 });

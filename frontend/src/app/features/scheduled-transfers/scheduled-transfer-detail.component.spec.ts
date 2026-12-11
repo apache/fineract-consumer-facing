@@ -21,14 +21,15 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { provideIonicAngular } from '@ionic/angular/standalone';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import {
+  I18N,
   OVERLAY,
   ScheduledTransferChallengeCommandData,
   ScheduledTransferQueryData,
   ScheduledTransferRunQueryData,
 } from '../../core/adapters';
-import { provideI18nTesting } from '../../testing/i18n-testing';
+import { provideI18nTesting, setTestTranslations } from '../../testing/i18n-testing';
 import { BeneficiariesStore } from '../beneficiaries/beneficiaries.store';
 import { SavingsStore } from '../savings/savings.store';
 import { ScheduledTransferDetailComponent } from './scheduled-transfer-detail.component';
@@ -46,6 +47,10 @@ const transfers = signal<ScheduledTransferQueryData[]>([]);
 const loaded = signal(true);
 const challenge = signal<ScheduledTransferChallengeCommandData | null>(null);
 const runs = signal<ScheduledTransferRunQueryData[]>([]);
+const runsPage = signal(0);
+const runsSize = signal(10);
+const runsTotalElements = signal(0);
+const runsTotalPages = signal(0);
 const loadRuns = vi.fn();
 const initiateCancel = vi.fn();
 const confirmCancel = vi.fn();
@@ -72,10 +77,10 @@ async function render(): Promise<ComponentFixture<ScheduledTransferDetailCompone
           loaded,
           challenge,
           runs,
-          runsPage: signal(0),
-          runsSize: signal(10),
-          runsTotalElements: signal(0),
-          runsTotalPages: signal(0),
+          runsPage,
+          runsSize,
+          runsTotalElements,
+          runsTotalPages,
           runsLoading: signal(false),
           load: () => of(transfers()),
           loadRuns,
@@ -95,6 +100,19 @@ function text(fixture: ComponentFixture<ScheduledTransferDetailComponent>): stri
   return (fixture.nativeElement as HTMLElement).textContent ?? '';
 }
 
+function clickButton(
+  fixture: ComponentFixture<ScheduledTransferDetailComponent>,
+  labelText: string,
+): void {
+  const buttons = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('ion-button'));
+  const target = buttons.find((button) => button.textContent?.includes(labelText));
+  if (!target) {
+    throw new Error(`Expected button containing "${labelText}"`);
+  }
+  target.click();
+  fixture.detectChanges();
+}
+
 describe('ScheduledTransferDetailComponent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -111,12 +129,27 @@ describe('ScheduledTransferDetailComponent', () => {
     loaded.set(true);
     challenge.set(null);
     runs.set([]);
+    runsPage.set(0);
+    runsSize.set(10);
+    runsTotalElements.set(0);
+    runsTotalPages.set(0);
   });
 
-  it('loads the first page of the run history', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('loads the first page of the run history for the default 12-month window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2030, 0, 15, 12, 0, 0));
+
     await render();
 
-    expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10);
+    expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2029-01-15',
+    });
+    const filter = loadRuns.mock.calls[0][3] as Record<string, unknown>;
+    expect(Object.keys(filter)).toEqual(['fromDate']);
   });
 
   it('shows a failed run with its status and no amount', async () => {
@@ -129,13 +162,17 @@ describe('ScheduledTransferDetailComponent', () => {
   });
 
   it('keeps the run history but offers no cancel for a transfer that is no longer active', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2030, 0, 15, 12, 0, 0));
     transfers.set([]);
 
     const fixture = await render();
 
     expect(text(fixture)).toContain('scheduledTransfers.detail.notActive');
     expect(text(fixture)).not.toContain('scheduledTransfers.detail.cancelCta');
-    expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10);
+    expect(loadRuns).toHaveBeenCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2029-01-15',
+    });
   });
 
   it('cancels through the OTP step-up, then toasts and returns to the list', async () => {
@@ -160,5 +197,63 @@ describe('ScheduledTransferDetailComponent', () => {
       expect.objectContaining({ message: 'scheduledTransfers.detail.cancelled' }),
     );
     expect(navigate).toHaveBeenCalledWith(['/transfers', 'scheduled']);
+  });
+
+  it('states the 12-month default window and steps to older windows with matching paging', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2030, 0, 15, 12, 0, 0));
+
+    const fixture = await render();
+    setTestTranslations('en', {
+      'scheduledTransfers.runs.windowDefault': 'Runs from {{from}} to today (last 12 months)',
+      'scheduledTransfers.runs.windowRange': 'Runs from {{from}} to {{to}}',
+      'scheduledTransfers.runs.showOlderCta': 'Show older runs',
+      'scheduledTransfers.runs.showNewerCta': 'Show newer runs',
+      'common.action.next': 'Next',
+      'common.action.prev': 'Previous',
+    });
+    await firstValueFrom(TestBed.inject(I18N).use('en'));
+    fixture.detectChanges();
+
+    expect(text(fixture)).toContain('Runs from Jan 15, 2029 to today (last 12 months)');
+    expect(text(fixture)).not.toContain('Show newer runs');
+
+    clickButton(fixture, 'Show older runs');
+    expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2028-01-14',
+      toDate: '2029-01-14',
+    });
+    expect(text(fixture)).toContain('Runs from Jan 14, 2028 to Jan 14, 2029');
+    expect(text(fixture)).toContain('Show newer runs');
+
+    runsPage.set(0);
+    runsTotalElements.set(15);
+    runsTotalPages.set(2);
+    fixture.detectChanges();
+
+    clickButton(fixture, 'Next');
+    expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 1, 10, {
+      fromDate: '2028-01-14',
+      toDate: '2029-01-14',
+    });
+
+    clickButton(fixture, 'Show older runs');
+    expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2027-01-13',
+      toDate: '2028-01-13',
+    });
+    expect(text(fixture)).toContain('Runs from Jan 13, 2027 to Jan 13, 2028');
+
+    clickButton(fixture, 'Show newer runs');
+    expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2028-01-14',
+      toDate: '2029-01-14',
+    });
+
+    clickButton(fixture, 'Show newer runs');
+    expect(loadRuns).toHaveBeenLastCalledWith(PUBLIC_ID, 0, 10, {
+      fromDate: '2029-01-15',
+    });
+    expect(text(fixture)).toContain('Runs from Jan 15, 2029 to today (last 12 months)');
   });
 });

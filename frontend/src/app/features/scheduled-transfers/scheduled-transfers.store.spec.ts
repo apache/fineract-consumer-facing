@@ -182,6 +182,8 @@ describe('ScheduledTransfersStore', () => {
     const req = controller.expectOne((r) => r.url === `${BASE}/${PUBLIC_ID}/runs`);
     expect(req.request.params.get('page')).toBe('1');
     expect(req.request.params.get('size')).toBe('10');
+    expect(req.request.params.has('fromDate')).toBe(false);
+    expect(req.request.params.has('toDate')).toBe(false);
     req.flush({
       content: [
         { date: '2026-12-01', status: 'SUCCEEDED', amount: 50 },
@@ -199,5 +201,28 @@ describe('ScheduledTransfersStore', () => {
     expect(store.runsTotalElements()).toBe(12);
     expect(store.runsTotalPages()).toBe(2);
     expect(store.runsLoading()).toBe(false);
+  });
+
+  it('loadRuns forwards fromDate and toDate when an earlier window is requested', () => {
+    store.loadRuns(PUBLIC_ID, 0, 10, { fromDate: '2024-01-15', toDate: '2025-01-14' });
+
+    const req = controller.expectOne((r) => r.url === `${BASE}/${PUBLIC_ID}/runs`);
+    expect(req.request.params.get('page')).toBe('0');
+    expect(req.request.params.get('size')).toBe('10');
+    expect(req.request.params.get('fromDate')).toBe('2024-01-15');
+    expect(req.request.params.get('toDate')).toBe('2025-01-14');
+    req.flush({ content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 });
+
+    expect(store.runs()).toEqual([]);
+    expect(store.runsLoading()).toBe(false);
+  });
+
+  it('loadRuns sends only fromDate for the default window, leaving the end open', () => {
+    store.loadRuns(PUBLIC_ID, 0, 10, { fromDate: '2029-01-15' });
+
+    const req = controller.expectOne((r) => r.url === `${BASE}/${PUBLIC_ID}/runs`);
+    expect(req.request.params.get('fromDate')).toBe('2029-01-15');
+    expect(req.request.params.has('toDate')).toBe(false);
+    req.flush({ content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 });
   });
 });

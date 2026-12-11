@@ -32,6 +32,7 @@ import {
   ScheduledTransferCommandData,
   ScheduledTransferQueryData,
   ScheduledTransferRunQueryData,
+  ScheduledTransferRunsFilter,
 } from '../../core/adapters';
 import { AuditService } from '../../core/audit/audit.service';
 
@@ -125,11 +126,16 @@ export class ScheduledTransfersStore {
     );
   }
 
-  loadRuns(publicId: string, page: number, size: number): void {
+  loadRuns(
+    publicId: string,
+    page: number,
+    size: number,
+    filter?: ScheduledTransferRunsFilter,
+  ): void {
     this.runs.set([]);
     this.runsLoading.set(true);
     this.api
-      .runs(publicId, page, size)
+      .runs(publicId, page, size, filter)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result) => {
