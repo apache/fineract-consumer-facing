@@ -48,7 +48,7 @@ All endpoints live under `/api/v1/scheduled-transfers`, registered as `authentic
 
 |GET
 |`/api/v1/scheduled-transfers/{publicId}/runs`
-|List one scheduled transfer's runs, newest first. Paged by `page` (default 0) and `size` (default 20, at most 100). Only the runs in a date window are read: `fromDate` (ISO date, default twelve months before `toDate` if one is given, otherwise before Fineract's current date) to `toDate` (ISO date, default open at the end). Ask for an earlier window to see older runs.
+|List one scheduled transfer's runs, newest first. Paged by `page` (default 0) and `size` (default 20, at most 100). Only the runs in a date window are read: `fromDate` (ISO date, default twelve months before `toDate` if one is given, otherwise before Fineract's current date) to `toDate` (ISO date, default open at the end). Ask for an earlier window to see older runs; the web client defaults to the last twelve months and steps backward twelve months at a time.
 |Consumer JWT with the `SCHEDULED_TRANSFER_LIST` policy satisfied, plus `SAVINGS_VIEW` on the source account. The scheduled transfer must be the caller's.
 
 |POST

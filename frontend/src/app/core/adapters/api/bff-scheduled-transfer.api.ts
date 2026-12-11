@@ -38,6 +38,7 @@ import type {
   ScheduledTransferCommandData,
   ScheduledTransferQueryData,
   ScheduledTransferRunQueryData,
+  ScheduledTransferRunsFilter,
 } from './scheduled-transfer.api';
 
 @Injectable({ providedIn: 'root' })
@@ -55,9 +56,10 @@ export class BffScheduledTransferApi implements ScheduledTransferApi {
     publicId: string,
     page: number,
     size: number,
+    filter?: ScheduledTransferRunsFilter,
   ): Observable<Page<ScheduledTransferRunQueryData>> {
     return this.query
-      .listScheduledTransferRuns(publicId, page, size)
+      .listScheduledTransferRuns(publicId, page, size, filter?.fromDate, filter?.toDate)
       .pipe(map((response) => mapPage(response)));
   }
 
