@@ -48,6 +48,15 @@ test.describe('loans', () => {
     await page.getByRole('button', { name: 'Preview schedule' }).click();
     await expect(page.getByText('Repayment Schedule')).toBeVisible();
     await expect(page.getByText(/Total repayment expected:/)).toBeVisible();
+    // 2,000 in 4 installments at a flat 2% a month. The first row is the disbursement.
+    await expect(page.locator('tr.cdk-row td:first-child')).toHaveText(['', '1', '2', '3', '4']);
+    await expect(page.locator('tr.cdk-row').nth(1).locator('td')).toHaveText([
+      '1',
+      /^\d{4}-\d{2}-\d{2}$/,
+      '$500.00',
+      '$540.00',
+      '$1,500.00',
+    ]);
 
     await page.getByRole('button', { name: 'Submit application' }).click();
     const draft = page.locator('ion-card', { hasText: /Draft Application #\d+/ });

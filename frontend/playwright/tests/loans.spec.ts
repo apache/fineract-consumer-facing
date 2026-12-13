@@ -191,6 +191,49 @@ test('loan apply: a submitted draft locks the submit button so no second applica
   expect(submissions).toBe(1);
 });
 
+test('loan apply: the preview shows the amounts of every installment', async ({ page }) => {
+  await mockResumedSession(page);
+  await mockLoanTemplate(page);
+  await page.route('**/api/v1/loans/schedule-preview', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: JSON_CONTENT_TYPE,
+      body: JSON.stringify({
+        currency: 'USD',
+        totalRepaymentExpected: 1060,
+        periods: [
+          { dueDate: '2026-09-01', totalDueForPeriod: 0, outstandingBalance: 1000 },
+          {
+            period: 1,
+            dueDate: '2026-10-01',
+            principalDue: 333.33,
+            totalDueForPeriod: 353.33,
+            outstandingBalance: 666.67,
+          },
+        ],
+      }),
+    }),
+  );
+
+  await page.goto('/loans/apply');
+  await expect(page.locator('ion-input[formControlName="principal"] input')).toHaveValue('1000');
+  await page
+    .locator('ion-input[formControlName="expectedDisbursementDate"] input')
+    .fill('2026-09-01');
+  await page.locator('ion-input[formControlName="submittedOnDate"] input').fill('2026-09-01');
+  await page.getByRole('button', { name: 'Preview schedule' }).click();
+
+  const rows = page.locator('tr.cdk-row');
+  await expect(rows.nth(0).locator('td')).toHaveText(['', '2026-09-01', '', '$0.00', '$1,000.00']);
+  await expect(rows.nth(1).locator('td')).toHaveText([
+    '1',
+    '2026-10-01',
+    '$333.33',
+    '$353.33',
+    '$666.67',
+  ]);
+});
+
 test('logged-in: loan detail -> repay form -> OTP step-up -> confirm -> success', async ({
   page,
 }) => {

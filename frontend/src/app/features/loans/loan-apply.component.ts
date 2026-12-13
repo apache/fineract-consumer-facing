@@ -25,6 +25,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { CurrencyPipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Observable } from 'rxjs';
@@ -62,6 +63,7 @@ const FIELD_ERROR_KEYS = [
   imports: [
     ReactiveFormsModule,
     CdkTableModule,
+    CurrencyPipe,
     IonButton,
     IonCard,
     IonCardContent,
@@ -199,19 +201,25 @@ const FIELD_ERROR_KEYS = [
                 <th cdk-header-cell *cdkHeaderCellDef class="num">
                   {{ 'loans.apply.principalLabel' | appTranslate }}
                 </th>
-                <td cdk-cell *cdkCellDef="let row" class="num">{{ row.principalDue }}</td>
+                <td cdk-cell *cdkCellDef="let row" class="num">
+                  {{ row.principalDue | currency: schedule.currency }}
+                </td>
               </ng-container>
               <ng-container cdkColumnDef="totalDueForPeriod">
                 <th cdk-header-cell *cdkHeaderCellDef class="num">
                   {{ 'loans.apply.schedule.totalDue' | appTranslate }}
                 </th>
-                <td cdk-cell *cdkCellDef="let row" class="num">{{ row.totalDueForPeriod }}</td>
+                <td cdk-cell *cdkCellDef="let row" class="num">
+                  {{ row.totalDueForPeriod | currency: schedule.currency }}
+                </td>
               </ng-container>
               <ng-container cdkColumnDef="outstandingBalance">
                 <th cdk-header-cell *cdkHeaderCellDef class="num">
                   {{ 'common.table.balance' | appTranslate }}
                 </th>
-                <td cdk-cell *cdkCellDef="let row" class="num">{{ row.outstandingBalance }}</td>
+                <td cdk-cell *cdkCellDef="let row" class="num">
+                  {{ row.outstandingBalance | currency: schedule.currency }}
+                </td>
               </ng-container>
 
               <tr cdk-header-row *cdkHeaderRowDef="scheduleColumns"></tr>

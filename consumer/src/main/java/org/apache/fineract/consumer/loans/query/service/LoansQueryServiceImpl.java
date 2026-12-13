@@ -262,7 +262,7 @@ public class LoansQueryServiceImpl implements LoansQueryService {
         return LoanScheduleQueryData.Period.builder()
                 .period(period.getPeriod())
                 .dueDate(period.getDueDate())
-                .principalDue(period.getPrincipalDisbursed())
+                .principalDue(period.getPrincipalDue())
                 .totalDueForPeriod(period.getTotalDueForPeriod())
                 .outstandingBalance(period.getPrincipalLoanBalanceOutstanding())
                 .build();

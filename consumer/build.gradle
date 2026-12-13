@@ -437,6 +437,26 @@ def fixStandingInstructionSchemas(schemas) {
 	runHistoryItems.remove('uniqueItems')
 }
 
+// A schedule preview returns the rows of a repayment schedule, but the spec omits principalDue, the principal of an
+// installment, and declares the amounts as int64, so the generated model would cut off the cents. The rows are
+// declared uniqueItems, which generates a Set, so they would lose their order.
+def fixSchedulePreviewSchemas(schemas) {
+	def periodProperties = schemas.PostLoansRepaymentSchedulePeriods?.properties
+	def scheduleProperties = schemas.PostLoansResponse?.properties
+	if (periodProperties == null || scheduleProperties?.periods == null) {
+		throw new GradleException("Fineract spec schema 'PostLoansRepaymentSchedulePeriods' or 'PostLoansResponse.periods' missing — revisit fixSchedulePreviewSchemas")
+	}
+	if (!periodProperties.containsKey('principalDue')) {
+		periodProperties.principalDue = [type: 'number']
+	}
+	def amounts = periodProperties.values() + scheduleProperties.findAll { it.key.startsWith('total') }.values()
+	amounts.findAll { it.format == 'int64' }.each { prop ->
+		prop.type = 'number'
+		prop.remove('format')
+	}
+	scheduleProperties.periods.remove('uniqueItems')
+}
+
 // Fineract code generation is scoped to the APIs the BFF and the Cucumber seeder call. Generating the
 // whole spec (~150 tags) put ~1,500 models and ~140 unused Feign clients in the jar, each one a bean
 // with its own child context at startup. Add a tag here before using a new generated *Api.
@@ -522,6 +542,7 @@ task sanitizeFineractSpec {
 		fixObligeeDetailsResponseShape(spec.paths)
 		fixClientImageResponseShape(spec.paths)
 		fixStandingInstructionSchemas(spec.components.schemas)
+		fixSchedulePreviewSchemas(spec.components.schemas)
 		pruneToUsedFineractApis(spec, fineractApiTags, fineractUntaggedOperationIds)
 		fineractSanitizedSpec.parentFile.mkdirs()
 		fineractSanitizedSpec.text = JsonOutput.toJson(spec)
