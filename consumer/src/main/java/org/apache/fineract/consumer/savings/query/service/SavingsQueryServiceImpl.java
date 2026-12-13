@@ -194,6 +194,7 @@ public class SavingsQueryServiceImpl implements SavingsQueryService {
                 .currency(transaction.getCurrency() == null ? null : transaction.getCurrency().getCode())
                 .runningBalance(transaction.getRunningBalance())
                 .date(transaction.getDate())
+                .reversed(Boolean.TRUE.equals(transaction.getReversed()))
                 .build();
     }
 
@@ -205,6 +206,7 @@ public class SavingsQueryServiceImpl implements SavingsQueryService {
                 .currency(transaction.getCurrency() == null ? null : transaction.getCurrency().getCode())
                 .runningBalance(transaction.getRunningBalance())
                 .date(transaction.getDate())
+                .reversed(Boolean.TRUE.equals(transaction.getReversed()))
                 .build();
     }
 

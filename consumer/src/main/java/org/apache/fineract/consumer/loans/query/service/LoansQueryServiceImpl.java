@@ -328,7 +328,14 @@ public class LoansQueryServiceImpl implements LoansQueryService {
                 .amount(transaction.getAmount())
                 .currency(transaction.getCurrency() == null ? null : transaction.getCurrency().getCode())
                 .outstandingLoanBalance(transaction.getOutstandingLoanBalance())
+                .reversed(isReversed(transaction))
                 .build();
+    }
+
+    // Only a reversal made by staff sets the flag. When a later change makes Fineract replace a transaction by
+    // itself, the date is the only mark on the old one.
+    private static boolean isReversed(GetLoansLoanIdTransactionsTransactionIdResponse transaction) {
+        return Boolean.TRUE.equals(transaction.getManuallyReversed()) || transaction.getReversedOnDate() != null;
     }
 
     private LoanChargeQueryData toChargeData(GetLoansLoanIdChargesChargeIdResponse charge) {

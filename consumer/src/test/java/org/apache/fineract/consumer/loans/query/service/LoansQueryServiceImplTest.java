@@ -313,6 +313,31 @@ class LoansQueryServiceImplTest {
     }
 
     @Test
+    void listTransactionsMarksReversedTransactions() {
+        Jwt jwt = jwt();
+        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
+                .content(List.of(
+                        transactionOn(1L, LocalDate.of(2026, 1, 1)).manuallyReversed(false),
+                        transactionOn(2L, LocalDate.of(2026, 1, 5))
+                                .manuallyReversed(true).reversedOnDate(LocalDate.of(2026, 1, 6)),
+                        transactionOn(3L, LocalDate.of(2026, 1, 10))
+                                .manuallyReversed(false).reversedOnDate(LocalDate.of(2026, 1, 11)),
+                        transactionOn(4L, LocalDate.of(2026, 1, 10)).manuallyReversed(true)))
+                .totalElements(4L)
+                .totalPages(1);
+        when(fineractClient.getTransactionsPage(LOAN_ID, PAGE, SIZE, null)).thenReturn(response);
+
+        LoanTransactionQueryResponse result = service.listTransactions(jwt, LoanTransactionListQuery.builder()
+                .loanId(LOAN_ID)
+                .page(PAGE)
+                .size(SIZE)
+                .build());
+
+        assertThat(result.getContent()).extracting(LoanTransactionQueryData::isReversed)
+                .containsExactly(false, true, true, true);
+    }
+
+    @Test
     void listTransactionsDeniedWhenAccessPolicyRejects() {
         Jwt jwt = jwt();
         doThrow(new LoanQueryAccessDeniedException())

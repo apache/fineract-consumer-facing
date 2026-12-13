@@ -39,4 +39,5 @@ public final class LoanTransactionQueryData {
     private final BigDecimal amount;
     private final String currency;
     private final BigDecimal outstandingLoanBalance;
+    private final boolean reversed;
 }

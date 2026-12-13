@@ -42,7 +42,7 @@ Served by `SavingsQueryController` under `/api/v1/savings`.
 
 | GET
 | `/api/v1/savings/{savingsId}/transactions/{transactionId}`
-| Single transaction detail (id, type, amount, currency code, running balance, date).
+| Single transaction detail (id, type, amount, currency code, running balance, date, reversed flag).
 | Action `SAVINGS_VIEW` with ownership check on `savingsId`. Same scopes as above.
 
 | GET
@@ -136,7 +136,7 @@ Fineract response shapes never pass through to the Angular client. Each operatio
 
 Command requests map from module-owned request DTOs in `savings/command/data/` (`SubmitSavingsApplicationCommandRequest`, `ModifySavingsApplicationCommandRequest`, `WithdrawSavingsApplicationCommandRequest`) into generated Fineract request models inside the service layer. Command responses map from generated Fineract response models into `SavingsApplicationCommandData` (`savingsId`, `resourceId`, `clientId`).
 
-Fineract's enum-option objects (`{id, code, value}` triples for status and transaction type) are flattened to their stable `code` string (for example `savingsAccountStatusType.active`); the localized display `value` is not exposed. Account read models additionally carry a boolean `active` flag derived from the status object. The application template detail exposes each enum setting as an id and code pair (for example `interestCompoundingPeriodTypeId` and `interestCompoundingPeriodTypeCode`). Currency objects are reduced to the currency code. Monetary and rate fields (`balance`, `availableBalance`, `amount`, `runningBalance`, `amountOutstanding`, `nominalAnnualInterestRate`) are `java.math.BigDecimal` end to end; no floating-point types touch money. Dates are `java.time.LocalDate`.
+Fineract's enum-option objects (`{id, code, value}` triples for status and transaction type) are flattened to their stable `code` string (for example `savingsAccountStatusType.active`); the localized display `value` is not exposed. Account read models additionally carry a boolean `active` flag derived from the status object. Fineract keeps a transaction in the list after staff undo or correct it, and keeps posted interest after it posts the recalculated one, so every transaction carries a boolean `reversed` flag and clients must not show a reversed one as money that moved. The application template detail exposes each enum setting as an id and code pair (for example `interestCompoundingPeriodTypeId` and `interestCompoundingPeriodTypeCode`). Currency objects are reduced to the currency code. Monetary and rate fields (`balance`, `availableBalance`, `amount`, `runningBalance`, `amountOutstanding`, `nominalAnnualInterestRate`) are `java.math.BigDecimal` end to end; no floating-point types touch money. Dates are `java.time.LocalDate`.
 
 == BFF state
 
@@ -149,7 +149,7 @@ A submit evicts the caller's entry in `OwnedAccountsCache` so the newly created 
 * Unit tests: `SavingsQueryServiceImplTest` covers the list mapping, the empty-list case, translation of an upstream failure to `SavingsUpstreamUnavailableException`, the ownership denial on account detail, currency mapping on account detail, charges, and single transaction, the split of `sort` into Fineract's `orderBy` and `sortOrder` (including a bare field name), and the empty page envelope when Fineract returns no content.
 * Unit tests: `SavingsCommandServiceImplTest` covers submit/modify/withdraw authorization, deposit-type pre-check rejection for non-SAVINGS accounts, derived idempotency key lifecycle, idempotency replay translation, upstream error translation, cache eviction on submit, access-denied means no upstream call, `ArgumentCaptor` field mapping for all three commands, and product allow-list enforcement.
 * Unit tests: `SavingsCommandControllerTest` covers request validation constraints (`@NotNull`, `@Positive`, `@Size`), idempotency key enforcement into commands, and malformed-key rejection.
-* End-to-end tests: `savings.feature` (Cucumber, run against the full Docker stack) covers listing seeded accounts, fetching account detail, currency presence on account, charge, and transaction amounts, rejection without a session (401), denial when reading another client's account (403), double submit with one idempotency key, submit without an idempotency key, modify a pending application, withdraw a pending application, cross-client modify/withdraw denial, withdrawing an active account, and withdrawing an already-withdrawn application.
+* End-to-end tests: `savings.feature` (Cucumber, run against the full Docker stack) covers listing seeded accounts, fetching account detail, currency presence on account, charge, and transaction amounts, rejection without a session (401), the reversed flag of an undone deposit, denial when reading another client's account (403), double submit with one idempotency key, submit without an idempotency key, modify a pending application, withdraw a pending application, cross-client modify/withdraw denial, withdrawing an active account, and withdrawing an already-withdrawn application.
 * The summary feature's Cucumber scenarios exercise the savings read path indirectly through the account-summary aggregation.
 * A Playwright spec (`frontend/playwright/tests/savings.spec.ts`) covers the frontend route guard: an unauthenticated visit to the savings page redirects to login.
 
