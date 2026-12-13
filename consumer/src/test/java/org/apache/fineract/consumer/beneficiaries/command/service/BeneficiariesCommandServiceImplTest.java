@@ -63,6 +63,8 @@ import org.apache.fineract.consumer.beneficiaries.command.repository.Beneficiary
 import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
 import org.apache.fineract.consumer.infrastructure.access.exception.AccessScopeInsufficientException;
 import org.apache.fineract.consumer.infrastructure.access.service.AccessPolicyEvaluator;
+import org.apache.fineract.consumer.infrastructure.fineractclient.data.FineractDepositTypes;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.EnumOptionData;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsClientIdResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetSearchResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.SavingsAccountData;
@@ -114,6 +116,9 @@ class BeneficiariesCommandServiceImplTest {
     private static final Long DEST_OFFICE_ID = 2L;
     private static final Long ACTIVE_STATUS_ID = 300L;
     private static final Long CLOSED_STATUS_ID = 600L;
+    private static final Long FIXED_DEPOSIT_TYPE_ID = 200L;
+    private static final Long RECURRING_DEPOSIT_TYPE_ID = 300L;
+    private static final Long FIXED_DEPOSIT_ID = 67L;
 
     @Mock
     private AccessPolicyEvaluator accessPolicyEvaluator;
@@ -216,16 +221,25 @@ class BeneficiariesCommandServiceImplTest {
     }
 
     private static SavingsAccountData savingsAccount(String accountNo, Long statusId) {
-        return new SavingsAccountData()
+        return savingsAccount(accountNo, statusId, FineractDepositTypes.SAVINGS_DEPOSIT_TYPE_ID);
+    }
+
+    private static SavingsAccountData savingsAccount(String accountNo, Long statusId, Long depositTypeId) {
+        SavingsAccountData account = new SavingsAccountData()
                 .accountNo(accountNo)
                 .clientId(DEST_CLIENT_ID)
                 .status(new SavingsAccountStatusEnumData().id(statusId));
+        if (depositTypeId != null) {
+            account.depositType(new EnumOptionData().id(depositTypeId));
+        }
+        return account;
     }
 
     private static SavingsAccountData callerOwnedSavingsAccount() {
         return new SavingsAccountData()
                 .accountNo(ACCOUNT_NUMBER)
                 .clientId(CALLER_CLIENT_ID)
+                .depositType(new EnumOptionData().id(FineractDepositTypes.SAVINGS_DEPOSIT_TYPE_ID))
                 .status(new SavingsAccountStatusEnumData().id(ACTIVE_STATUS_ID));
     }
 
@@ -370,6 +384,85 @@ class BeneficiariesCommandServiceImplTest {
     }
 
     @Test
+    void initiateAddRejectsFixedDepositAccount() {
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
+                .thenReturn(false);
+        when(beneficiariesFineractClient.searchData(ACCOUNT_NUMBER, BeneficiaryConstants.SAVINGS_SEARCH_RESOURCE, true))
+                .thenReturn(List.of(new GetSearchResponse().entityId(SAVINGS_ID)));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(SAVINGS_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID, FIXED_DEPOSIT_TYPE_ID));
+
+        assertThatThrownBy(() -> service.initiateAdd(jwt(), initiateAddCommand()))
+                .isInstanceOf(BeneficiaryAccountInvalidException.class)
+                .hasFieldOrPropertyWithValue("code", BeneficiaryAccountInvalidException.CODE);
+
+        verify(beneficiariesFineractClient, never()).retrieveOneClient(anyLong(), eq(false));
+        verify(otpService, never()).createOtp(any(), any(), any());
+    }
+
+    @Test
+    void initiateAddRejectsRecurringDepositAccount() {
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
+                .thenReturn(false);
+        when(beneficiariesFineractClient.searchData(ACCOUNT_NUMBER, BeneficiaryConstants.SAVINGS_SEARCH_RESOURCE, true))
+                .thenReturn(List.of(new GetSearchResponse().entityId(SAVINGS_ID)));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(SAVINGS_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID, RECURRING_DEPOSIT_TYPE_ID));
+
+        assertThatThrownBy(() -> service.initiateAdd(jwt(), initiateAddCommand()))
+                .isInstanceOf(BeneficiaryAccountInvalidException.class)
+                .hasFieldOrPropertyWithValue("code", BeneficiaryAccountInvalidException.CODE);
+
+        verify(beneficiariesFineractClient, never()).retrieveOneClient(anyLong(), eq(false));
+        verify(otpService, never()).createOtp(any(), any(), any());
+    }
+
+    @Test
+    void initiateAddRejectsAccountWithMissingDepositType() {
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
+                .thenReturn(false);
+        when(beneficiariesFineractClient.searchData(ACCOUNT_NUMBER, BeneficiaryConstants.SAVINGS_SEARCH_RESOURCE, true))
+                .thenReturn(List.of(new GetSearchResponse().entityId(SAVINGS_ID)));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(SAVINGS_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID, null));
+
+        assertThatThrownBy(() -> service.initiateAdd(jwt(), initiateAddCommand()))
+                .isInstanceOf(BeneficiaryAccountInvalidException.class)
+                .hasFieldOrPropertyWithValue("code", BeneficiaryAccountInvalidException.CODE);
+
+        verify(beneficiariesFineractClient, never()).retrieveOneClient(anyLong(), eq(false));
+        verify(otpService, never()).createOtp(any(), any(), any());
+    }
+
+    @Test
+    void initiateAddSkipsFixedDepositSearchHitAndResolvesPlainSavings() {
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
+                .thenReturn(false);
+        when(beneficiariesFineractClient.searchData(ACCOUNT_NUMBER, BeneficiaryConstants.SAVINGS_SEARCH_RESOURCE, true))
+                .thenReturn(List.of(
+                        new GetSearchResponse().entityId(FIXED_DEPOSIT_ID),
+                        new GetSearchResponse().entityId(SAVINGS_ID)));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(FIXED_DEPOSIT_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID, FIXED_DEPOSIT_TYPE_ID));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(SAVINGS_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID));
+        when(beneficiariesFineractClient.retrieveOneClient(DEST_CLIENT_ID, false))
+                .thenReturn(destinationClient(OFFICE_NAME));
+        stubAddFingerprint();
+        stubIssuedToken(expiresAt);
+
+        BeneficiaryChallengeCommandData result = service.initiateAdd(jwt(), initiateAddCommand());
+
+        assertThat(result.getStepUpToken()).isEqualTo(STEP_UP_TOKEN);
+        verify(otpService).createOtp(eq(PUBLIC_ID), eq(OtpPurpose.BENEFICIARY), any());
+    }
+
+    @Test
     void initiateAddRejectsOfficeNameMismatch() {
         when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
         when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
@@ -492,6 +585,26 @@ class BeneficiariesCommandServiceImplTest {
 
         assertThatThrownBy(() -> service.confirmAdd(jwt(), confirmAddCommand()))
                 .isInstanceOf(BeneficiaryAccountInvalidException.class);
+
+        verify(beneficiaryCommandRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void confirmAddRejectsFixedDepositAccount() {
+        stubAddFingerprint();
+        when(stepUpTokenService.verify(STEP_UP_TOKEN, PUBLIC_ID, DEVICE_FINGERPRINT, ACTION_FINGERPRINT))
+                .thenReturn(true);
+        when(userQueryService.findByPublicId(PUBLIC_ID)).thenReturn(user());
+        when(beneficiaryCommandRepository.existsByUserIdAndNameIgnoreCaseAndActiveTrue(USER_ID, NAME))
+                .thenReturn(false);
+        when(beneficiariesFineractClient.searchData(ACCOUNT_NUMBER, BeneficiaryConstants.SAVINGS_SEARCH_RESOURCE, true))
+                .thenReturn(List.of(new GetSearchResponse().entityId(SAVINGS_ID)));
+        when(beneficiariesFineractClient.retrieveSavingsAccount(SAVINGS_ID, null, null, null))
+                .thenReturn(savingsAccount(ACCOUNT_NUMBER, ACTIVE_STATUS_ID, FIXED_DEPOSIT_TYPE_ID));
+
+        assertThatThrownBy(() -> service.confirmAdd(jwt(), confirmAddCommand()))
+                .isInstanceOf(BeneficiaryAccountInvalidException.class)
+                .hasFieldOrPropertyWithValue("code", BeneficiaryAccountInvalidException.CODE);
 
         verify(beneficiaryCommandRepository, never()).saveAndFlush(any());
     }

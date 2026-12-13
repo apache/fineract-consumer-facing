@@ -45,6 +45,7 @@ import org.apache.fineract.consumer.beneficiaries.command.exception.BeneficiaryU
 import org.apache.fineract.consumer.beneficiaries.command.repository.BeneficiaryCommandRepository;
 import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
 import org.apache.fineract.consumer.infrastructure.access.service.AccessPolicyEvaluator;
+import org.apache.fineract.consumer.infrastructure.fineractclient.data.FineractDepositTypes;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsClientIdResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetSearchResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.SavingsAccountData;
@@ -204,6 +205,7 @@ public class BeneficiariesCommandServiceImpl implements BeneficiariesCommandServ
                         call(() -> beneficiariesFineractClient.retrieveSavingsAccount(
                                 match.getEntityId(), null, null, null));
                 if (accountNumber.equals(account.getAccountNo()) && account.getClientId() != null
+                        && FineractDepositTypes.isPlainSavings(account)
                         && isNonClosed(account.getStatus() == null ? null : account.getStatus().getId())) {
                     return withVerifiedOffice(account.getClientId(), officeName, match.getEntityId());
                 }

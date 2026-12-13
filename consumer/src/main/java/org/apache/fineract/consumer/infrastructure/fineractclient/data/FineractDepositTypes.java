@@ -20,8 +20,10 @@ package org.apache.fineract.consumer.infrastructure.fineractclient.data;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.EnumOptionData;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsSavingsAccounts;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsSavingsAccountsDepositType;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.SavingsAccountData;
 
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class FineractDepositTypes {
@@ -32,6 +34,19 @@ public final class FineractDepositTypes {
     // Fails closed: an account without a deposit type is not treated as plain savings.
     public static boolean isPlainSavings(GetClientsSavingsAccounts account) {
         GetClientsSavingsAccountsDepositType depositType = account.getDepositType();
+        if (depositType == null) {
+            return false;
+        }
+        Long id = depositType.getId();
+        return id != null && id == SAVINGS_DEPOSIT_TYPE_ID;
+    }
+
+    // Fails closed: an account without a deposit type is not treated as plain savings.
+    public static boolean isPlainSavings(SavingsAccountData account) {
+        if (account == null) {
+            return false;
+        }
+        EnumOptionData depositType = account.getDepositType();
         if (depositType == null) {
             return false;
         }
