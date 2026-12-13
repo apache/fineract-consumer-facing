@@ -35,6 +35,7 @@ async function mockResumedSession(page: Page): Promise<void> {
 }
 
 async function mockLoanDetail(page: Page, status: string): Promise<void> {
+  const active = status === 'loanStatusType.active';
   await page.route(
     (url) => url.pathname === `/api/v1/loans/${LOAN_ID}`,
     (route) =>
@@ -46,14 +47,13 @@ async function mockLoanDetail(page: Page, status: string): Promise<void> {
           accountNo: 'L-001',
           productName: 'Personal Loan',
           status,
-          active: status === 'loanStatusType.active',
+          active,
           currency: 'USD',
           principalDisbursed: 1000,
           totalOutstanding: 800,
           interestOutstanding: 50,
           annualInterestRate: 12,
-          nextDueAmount: 100,
-          nextDueDate: '2026-09-01',
+          ...(active && { nextDueAmount: 100, nextDueDate: '2026-09-01' }),
         }),
       }),
   );
@@ -149,6 +149,25 @@ test('loan detail: the make-a-payment button is hidden unless the loan is active
 
   await expect(page.getByText('L-001')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Make a payment' })).toHaveCount(0);
+});
+
+test('loan detail: the next due payment is shown while there is one', async ({ page }) => {
+  await mockResumedSession(page);
+  await mockLoanDetail(page, 'loanStatusType.active');
+
+  await page.goto(`/loans/${LOAN_ID}`);
+
+  await expect(page.getByText('Next due: $100.00 on Sep 1, 2026')).toBeVisible();
+});
+
+test('loan detail: a repaid loan has no next due payment', async ({ page }) => {
+  await mockResumedSession(page);
+  await mockLoanDetail(page, 'loanStatusType.closed.obligations.met');
+
+  await page.goto(`/loans/${LOAN_ID}`);
+
+  await expect(page.getByText('L-001')).toBeVisible();
+  await expect(page.getByText('Next due:')).toHaveCount(0);
 });
 
 test('loan apply: a submitted draft locks the submit button so no second application is filed', async ({

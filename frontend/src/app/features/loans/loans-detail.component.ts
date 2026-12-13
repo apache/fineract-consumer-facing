@@ -109,12 +109,14 @@ import { LoansStore } from './loans.store';
             {{ 'loans.detail.annualInterestRateLabel' | appTranslate }}
             {{ loan.annualInterestRate }}%
           </p>
-          <p>
-            {{ 'loans.detail.nextDueLabel' | appTranslate }}
-            {{ loan.nextDueAmount | currency: loan.currency }}
-            {{ 'loans.detail.nextDueOn' | appTranslate }}
-            {{ loan.nextDueDate | date: 'mediumDate' }}
-          </p>
+          @if (loan.nextDueDate) {
+            <p>
+              {{ 'loans.detail.nextDueLabel' | appTranslate }}
+              {{ loan.nextDueAmount | currency: loan.currency }}
+              {{ 'loans.detail.nextDueOn' | appTranslate }}
+              {{ loan.nextDueDate | date: 'mediumDate' }}
+            </p>
+          }
         </ion-card-content>
       </ion-card>
     }

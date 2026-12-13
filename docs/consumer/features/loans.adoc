@@ -14,7 +14,7 @@ All endpoints are rooted at `/api/v1/loans` (`LoansQueryController`). Every endp
 
 |GET |`/api/v1/loans` |List the caller's loan accounts (id, account number, product name, status code, active flag, currency). |`LOANS_LIST`; scope `consumer:full` or `openbanking:accounts.read`.
 
-|GET |`/api/v1/loans/{loanId}` |Account detail: status code, active flag, principal disbursed, total and interest outstanding, annual interest rate, next due date and amount (derived from the first incomplete repayment period). |`LOANS_VIEW`; scope `consumer:full` or `openbanking:accounts.read`; caller must own the loan.
+|GET |`/api/v1/loans/{loanId}` |Account detail: status code, active flag, principal disbursed, total and interest outstanding, annual interest rate, next due date and amount (what is left to pay of the first incomplete repayment period, none unless the loan is active). |`LOANS_VIEW`; scope `consumer:full` or `openbanking:accounts.read`; caller must own the loan.
 
 |POST |`/api/v1/loans/schedule-preview` |Calculate a repayment schedule for prospective loan terms before applying. A read-only calculation; POST because it carries a full request body. |`LOAN_SCHEDULE_CALCULATE`; scope `consumer:full`.
 

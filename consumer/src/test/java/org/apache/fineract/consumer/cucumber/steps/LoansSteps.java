@@ -54,6 +54,8 @@ public class LoansSteps {
     private static final int FORBIDDEN = 403;
     private static final LocalDate FIXED_LOCAL_DATE = LocalDate.parse(FineractSeeder.FIXED_DATE,
             DateTimeFormatter.ofPattern(FineractSeeder.DATE_FORMAT, Locale.ENGLISH));
+    // 10,000 in 5 monthly installments at a flat 2% a month, as FineractSeeder sets the loan up.
+    private static final BigDecimal FIRST_INSTALLMENT = new BigDecimal("2200");
     private static final ObjectMapper JSON = JsonMapper.builder().build();
 
     private final RegistrationHelper registrationHelper = new RegistrationHelper();
@@ -102,6 +104,30 @@ public class LoansSteps {
         assertThat(accountResult).isNotNull();
         assertThat(accountResult.getId()).isEqualTo(user.loanAccountId());
         assertThat(accountResult.getTotalOutstanding()).isNotNull();
+    }
+
+    @Then("the next due payment is the first installment")
+    public void nextDueIsFirstInstallment() {
+        assertThat(accountResult.getNextDueDate()).isEqualTo(FIXED_LOCAL_DATE.plusMonths(1));
+        assertThat(accountResult.getNextDueAmount()).isEqualByComparingTo(FIRST_INSTALLMENT);
+    }
+
+    @Given("I have applied for another loan")
+    public void appliedForAnotherLoan() {
+        firstSubmission = loansCommandApi.submitLoanApplication(
+                UUID.randomUUID().toString(), loanApplicationRequest());
+    }
+
+    @When("I get the loan I applied for")
+    public void getLoanAppliedFor() {
+        accountResult = loansApi.getLoanAccount(firstSubmission.getLoanId());
+    }
+
+    @Then("there is no next due payment")
+    public void noNextDuePayment() {
+        assertThat(accountResult.getStatus()).isEqualTo("loanStatusType.submitted.and.pending.approval");
+        assertThat(accountResult.getNextDueDate()).isNull();
+        assertThat(accountResult.getNextDueAmount()).isNull();
     }
 
     @When("I list loan accounts without a session")
