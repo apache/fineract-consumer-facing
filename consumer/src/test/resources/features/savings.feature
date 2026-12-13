@@ -35,6 +35,12 @@ Feature: Consumer savings reads and applications
     And I list my savings account transactions
     Then the savings amounts carry a currency
 
+  Scenario: A deposit the bank has undone is marked as reversed
+    Given my savings account has a deposit
+    And my savings account has a deposit that the bank has undone
+    When I list my savings account transactions
+    Then only the undone deposit is marked as reversed
+
   Scenario: Listing savings without a session is rejected
     When I list savings accounts without a session
     Then the savings request is rejected as unauthorized

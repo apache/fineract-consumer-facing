@@ -210,7 +210,12 @@ import { SavingsStore } from './savings.store';
             </ng-container>
             <ng-container cdkColumnDef="type">
               <th cdk-header-cell *cdkHeaderCellDef>{{ 'common.table.type' | appTranslate }}</th>
-              <td cdk-cell *cdkCellDef="let row">{{ row.type | appTranslate }}</td>
+              <td cdk-cell *cdkCellDef="let row">
+                {{ row.type | appTranslate }}
+                @if (row.reversed) {
+                  <app-status-badge status="common.transaction.reversed" />
+                }
+              </td>
             </ng-container>
             <ng-container cdkColumnDef="amount">
               <th cdk-header-cell *cdkHeaderCellDef class="num">
@@ -234,6 +239,7 @@ import { SavingsStore } from './savings.store';
               cdk-row
               *cdkRowDef="let row; columns: txColumns"
               class="clickable"
+              [class.reversed]="row.reversed"
               (click)="openTransaction(row.id)"
             ></tr>
             <tr class="empty-row" *cdkNoDataRow>

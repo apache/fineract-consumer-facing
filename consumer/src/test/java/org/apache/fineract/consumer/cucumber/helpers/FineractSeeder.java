@@ -73,12 +73,14 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoanProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdTransactionsRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdTransactionsTransactionIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsAccountIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsChartSlabs;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsCharts;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostSavingsAccountBulkReversalTransactionsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostSavingsAccountTransactionsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostSavingsAccountsAccountIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.SavingsAccountData;
@@ -112,6 +114,7 @@ public class FineractSeeder {
     private static final String DISBURSE_COMMAND = "disburse";
     private static final String DEPOSIT_COMMAND = "deposit";
     private static final String REPAYMENT_COMMAND = "repayment";
+    private static final String UNDO_COMMAND = "undo";
     private static final String UPDATE_COMMAND = "update";
     private static final int SEED_PAYMENT_TYPE_ID = 2;
     private static final String FIRST_NAME = "Test";
@@ -335,15 +338,38 @@ public class FineractSeeder {
         return SAVINGS_ACCOUNTS.retrieveSavingsAccount(savingsId, null, null, null).getClientId();
     }
 
-    public void depositToSavings(long savingsId, BigDecimal amount) {
-        SAVINGS_TRANSACTIONS.createSavingsAccountTransaction(savingsId,
+    /** Deposits {@code amount} on {@link #FIXED_DATE} and returns the id of the transaction. */
+    public long depositToSavings(long savingsId, BigDecimal amount) {
+        return SAVINGS_TRANSACTIONS.createSavingsAccountTransaction(savingsId,
                 new PostSavingsAccountTransactionsRequest()
                         .transactionAmount(amount)
                         .transactionDate(FIXED_DATE)
                         .paymentTypeId(SEED_PAYMENT_TYPE_ID)
                         .locale(LOCALE)
                         .dateFormat(DATE_FORMAT),
-                DEPOSIT_COMMAND);
+                DEPOSIT_COMMAND).getResourceId();
+    }
+
+    /** Undoes a deposit made with {@link #depositToSavings}, as staff do for one booked by mistake. */
+    public void undoDeposit(long savingsId, long transactionId) {
+        SAVINGS_TRANSACTIONS.adjustSavingsAccountTransaction(savingsId, transactionId,
+                new PostSavingsAccountBulkReversalTransactionsRequest()
+                        .transactionAmount(BigDecimal.ZERO)
+                        .transactionDate(FIXED_DATE)
+                        .locale(LOCALE)
+                        .dateFormat(DATE_FORMAT),
+                UNDO_COMMAND);
+    }
+
+    /** Undoes a repayment made with {@link #repayLoan} on {@code date}. */
+    public void undoRepayment(long loanId, long transactionId, LocalDate date) {
+        LOAN_TRANSACTIONS.adjustLoanTransaction(loanId, transactionId,
+                new PostLoansLoanIdTransactionsTransactionIdRequest()
+                        .transactionAmount(BigDecimal.ZERO)
+                        .transactionDate(date.toString())
+                        .locale(LOCALE)
+                        .dateFormat(ISO_DATE_FORMAT),
+                UNDO_COMMAND);
     }
 
     /** Repays part of a loan on {@code date} and returns the id of the transaction. */

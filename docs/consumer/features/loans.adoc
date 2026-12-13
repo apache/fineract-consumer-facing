@@ -20,7 +20,7 @@ All endpoints are rooted at `/api/v1/loans` (`LoansQueryController`). Every endp
 
 |GET |`/api/v1/loans/{loanId}/transactions` |Loan transactions as a page envelope. Query parameters: `page` (default `0`), `size` (default `20`), `sort` (optional, `field,direction`; newest first by default), and `fromDate`/`toDate` (optional, ISO dates). See the pagination note below the table. |`LOANS_VIEW`; ownership required.
 
-|GET |`/api/v1/loans/{loanId}/transactions/{transactionId}` |Single transaction. |`LOANS_VIEW`; ownership required.
+|GET |`/api/v1/loans/{loanId}/transactions/{transactionId}` |Single transaction, with the same `reversed` flag as in the list. |`LOANS_VIEW`; ownership required.
 
 |GET |`/api/v1/loans/{loanId}/charges` |Charges on the loan (fees and penalties). |`LOANS_VIEW`; ownership required.
 
@@ -32,6 +32,8 @@ All endpoints are rooted at `/api/v1/loans` (`LoansQueryController`). Every endp
 |===
 
 The transactions endpoint returns a page envelope (`LoanTransactionQueryResponse`) with `content`, `page`, `size`, `totalElements`, and `totalPages`. It operates in two modes. Without `fromDate` and `toDate`, the `page`, `size`, and `sort` parameters pass through to Fineract and the envelope carries Fineract's own totals. With either date parameter, the BFF compensates for an upstream gap: Fineract's loan transaction API has no date parameters, so the service reads all transactions of the loan, 100 per upstream page, filters them by date in the BFF, slices the requested page in memory, and computes `totalElements` and `totalPages` itself. Fineract applies no order of its own to loan transactions, so the BFF names one in both modes: the given `sort`, or else the date, newest first, and then always the id, because transactions can share a date. Fineract enum-option objects (status, transaction type, charge types, guarantor type) are flattened to their stable `code` string, and account read models carry a boolean `active` flag derived from the status object.
+
+Every transaction carries a boolean `reversed` flag. Fineract keeps a transaction in the list after staff undo it, and also after it books the transaction again by itself, for example because a new fee changed how a repayment is split. Fineract's `manuallyReversed` is only set in the first case; `reversedOnDate` is set in both, so the BFF derives the flag from either one. Clients must not show a reversed transaction as money that moved.
 
 == Command endpoints
 
@@ -102,9 +104,9 @@ Unit tests (JUnit 5, mocked dependencies):
 * `LoansCommandServiceImplTest`: submit authorization, ownership cache not evicted on upstream failure, derived idempotency key set before the upstream call and cleared after (including on failure) for submit, modify, and withdraw, and 425 replay translation.
 * `LoansCommandControllerTest`: each command passes the idempotency key into its command object and rejects a malformed key.
 
-End-to-end tests (Cucumber, `src/test/resources/features/loans.feature`, glue in `LoansSteps`): list own accounts, get own account, transactions listed newest first across pages and with a date range, unauthenticated list rejected with 401, reading another client's loan denied with 403, double submit with one idempotency key creates exactly one loan, and submit without an idempotency key rejected. The savings-to-loan repayment path is exercised end to end in `transfers.feature` (transfer to own loan, denial when targeting another client's loan, exclusion from transfer history).
+End-to-end tests (Cucumber, `src/test/resources/features/loans.feature`, glue in `LoansSteps`): list own accounts, get own account, transactions listed newest first across pages and with a date range, unauthenticated list rejected with 401, the reversed flag of a repayment that staff undid and of one that Fineract booked again, reading another client's loan denied with 403, double submit with one idempotency key creates exactly one loan, and submit without an idempotency key rejected. The savings-to-loan repayment path is exercised end to end in `transfers.feature` (transfer to own loan, denial when targeting another client's loan, exclusion from transfer history).
 
-Playwright specs (`frontend/playwright/tests/loans.spec.ts`) cover the loans UI against the full stack: the route guard redirect for unauthenticated access, the make-a-payment button hidden unless the loan is active, the full repay flow (loan detail, repay form, OTP step-up, confirm, success), and the error snackbar on a wrong OTP.
+Playwright specs (`frontend/playwright/tests/loans.spec.ts`) cover the loans UI against the full stack: the route guard redirect for unauthenticated access, the make-a-payment button hidden unless the loan is active, the mark on a reversed transaction, the full repay flow (loan detail, repay form, OTP step-up, confirm, success), and the error snackbar on a wrong OTP.
 
 == Design rationale
 
