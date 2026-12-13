@@ -19,7 +19,10 @@
 
 package org.apache.fineract.consumer.infrastructure.fineractclient.service;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.ClientApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.GuarantorsApi;
@@ -49,7 +52,12 @@ public class LoansQueryFineractClientImpl implements LoansQueryFineractClient {
     private static final String DATE_FORMAT = "yyyy-MM-dd";
     private static final String LOAN_TYPE = "individual";
     private static final String CALCULATE_SCHEDULE_COMMAND = "calculateLoanSchedule";
-    static final int FETCH_ALL_PAGE_SIZE = 10_000;
+    // Fineract lists loan transactions in no fixed order unless a request names one, so every page asks for the same
+    // order. The id comes last because transactions can share a date.
+    static final String NEWEST_FIRST = "dateOf,desc";
+    static final String LAST_BOOKED_FIRST = "id,desc";
+    // Newer Fineract versions return at most 100 rows per page, whatever size is asked for (FINERACT-3425).
+    static final int PAGE_SIZE = 100;
 
     private final ClientApi clientApi;
     private final LoansApi loansApi;
@@ -74,12 +82,26 @@ public class LoansQueryFineractClientImpl implements LoansQueryFineractClient {
 
     @Override
     public GetLoansLoanIdTransactionsResponse getTransactionsPage(Long loanId, int page, int size, String sort) {
-        return loanTransactionsApi.retrieveAllLoanTransactions(loanId, null, page, size, sort);
+        return loanTransactionsApi.retrieveAllLoanTransactions(loanId, null, page, size,
+                List.of(sort == null ? NEWEST_FIRST : sort, LAST_BOOKED_FIRST));
     }
 
     @Override
-    public GetLoansLoanIdTransactionsResponse getAllTransactions(Long loanId, String sort) {
-        return loanTransactionsApi.retrieveAllLoanTransactions(loanId, null, 0, FETCH_ALL_PAGE_SIZE, sort);
+    public List<GetLoansLoanIdTransactionsTransactionIdResponse> getAllTransactions(Long loanId, String sort) {
+        // Keyed by id: a transaction booked between two requests shifts the later pages, so one can come back twice.
+        Map<Long, GetLoansLoanIdTransactionsTransactionIdResponse> transactions = new LinkedHashMap<>();
+        int page = 0;
+        int totalPages;
+        do {
+            GetLoansLoanIdTransactionsResponse response = getTransactionsPage(loanId, page, PAGE_SIZE, sort);
+            if (response == null || response.getContent() == null) {
+                break;
+            }
+            response.getContent().forEach(transaction -> transactions.putIfAbsent(transaction.getId(), transaction));
+            totalPages = response.getTotalPages() == null ? 0 : response.getTotalPages();
+            page++;
+        } while (page < totalPages);
+        return new ArrayList<>(transactions.values());
     }
 
     @Override

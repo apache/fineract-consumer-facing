@@ -457,6 +457,16 @@ def fixSchedulePreviewSchemas(schemas) {
 	scheduleProperties.periods.remove('uniqueItems')
 }
 
+// Fineract reads one order from each `sort` parameter, but the spec declares a single string, so a request could
+// only name one. Loan transactions need two: the date, and the id for transactions that share a date.
+def fixLoanTransactionsSort(paths) {
+	def sort = paths['/v1/loans/{loanId}/transactions']?.get?.parameters?.find { it.name == 'sort' }
+	if (sort == null) {
+		throw new GradleException("Fineract spec path '/v1/loans/{loanId}/transactions' GET has no 'sort' parameter — revisit fixLoanTransactionsSort")
+	}
+	sort.schema = [type: 'array', items: [type: 'string']]
+}
+
 // Fineract code generation is scoped to the APIs the BFF and the Cucumber seeder call. Generating the
 // whole spec (~150 tags) put ~1,500 models and ~140 unused Feign clients in the jar, each one a bean
 // with its own child context at startup. Add a tag here before using a new generated *Api.
@@ -543,6 +553,7 @@ task sanitizeFineractSpec {
 		fixClientImageResponseShape(spec.paths)
 		fixStandingInstructionSchemas(spec.components.schemas)
 		fixSchedulePreviewSchemas(spec.components.schemas)
+		fixLoanTransactionsSort(spec.paths)
 		pruneToUsedFineractApis(spec, fineractApiTags, fineractUntaggedOperationIds)
 		fineractSanitizedSpec.parentFile.mkdirs()
 		fineractSanitizedSpec.text = JsonOutput.toJson(spec)
