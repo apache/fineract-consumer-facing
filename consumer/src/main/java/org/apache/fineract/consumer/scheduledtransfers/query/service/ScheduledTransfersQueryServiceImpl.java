@@ -62,7 +62,10 @@ public class ScheduledTransfersQueryServiceImpl implements ScheduledTransfersQue
     private static final String ENABLED_PROPERTY = "${consumer.scheduled-transfers.enabled:false}";
 
     private static final int DEFAULT_RUN_WINDOW_MONTHS = 12;
-
+    private static final int MAX_RUN_WINDOW_MONTHS = 12;
+    // Fineract's date can be up to two calendar days ahead of the browser's, and the default view sends
+    // fromDate = browser today - 12 months with toDate open.
+    private static final int RUN_WINDOW_GRACE_DAYS = 2;
     private final AccessPolicyEvaluator accessPolicyEvaluator;
     private final UserClientResolver userClientResolver;
     private final StandingInstructionFineractClient standingInstructionFineractClient;
@@ -149,10 +152,15 @@ public class ScheduledTransfersQueryServiceImpl implements ScheduledTransfersQue
         if (instructionId == null) {
             return toRunPage(List.of(), query);
         }
-        // Paging stops at the start of the window, so a request costs the same however old the account is.
-        LocalDate toDate = query.getToDate();
-        LocalDate fromDate = query.getFromDate() != null ? query.getFromDate()
-                : toDate != null ? toDate.minusMonths(DEFAULT_RUN_WINDOW_MONTHS) : defaultRunsFromDate();	
+        // Paging stops at the start of the window, and the window is capped, so a request is bounded.
+        final LocalDate toDate = query.getToDate();
+        final LocalDate fromDate;
+        if (query.getFromDate() != null) {
+            fromDate = query.getFromDate();
+            requireWithinMaxWindow(fromDate, toDate);
+        } else {
+            fromDate = toDate != null ? toDate.minusMonths(DEFAULT_RUN_WINDOW_MONTHS) : defaultRunsFromDate();
+        }
         List<GetStandingInstructionHistoryPageItemsResponse> history = fetch(
                 () -> standingInstructionFineractClient.listSavingsAccountRunHistory(
                         clientId, sourceAccountId, fromDate, toDate));
@@ -170,12 +178,24 @@ public class ScheduledTransfersQueryServiceImpl implements ScheduledTransfersQue
 
     /** Runs from the last 12 months by Fineract's own date, which is not necessarily this server's. */
     private LocalDate defaultRunsFromDate() {
+        return fineractToday().minusMonths(DEFAULT_RUN_WINDOW_MONTHS);
+    }
+
+    /** Rejects windows wider than the cap, so ?fromDate=1970-01-01 cannot restore an unbounded read. */
+    private void requireWithinMaxWindow(LocalDate fromDate, LocalDate toDate) {
+        LocalDate end = toDate != null ? toDate : fineractToday();
+        if (end.isAfter(fromDate.plusMonths(MAX_RUN_WINDOW_MONTHS).plusDays(RUN_WINDOW_GRACE_DAYS))) {
+            throw new ScheduledTransferQueryInvalidException();
+        }
+    }
+
+    private LocalDate fineractToday() {
         LocalDate today = fetch(businessDateFineractClient::today);
         if (today == null) {
             throw new ScheduledTransferQueryUpstreamUnavailableException(
                     new IllegalStateException("Fineract returned no current date"));
         }
-        return today.minusMonths(DEFAULT_RUN_WINDOW_MONTHS);
+        return today;
     }
 
     private static void requireOrderedDates(LocalDate fromDate, LocalDate toDate) {
