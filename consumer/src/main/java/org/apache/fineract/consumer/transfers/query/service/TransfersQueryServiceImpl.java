@@ -21,10 +21,12 @@ package org.apache.fineract.consumer.transfers.query.service;
 
 import java.time.LocalDate;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
@@ -32,7 +34,9 @@ import org.apache.fineract.consumer.infrastructure.access.service.AccessPolicyEv
 import org.apache.fineract.consumer.infrastructure.access.service.UserClientResolver;
 import org.apache.fineract.consumer.infrastructure.fineractclient.data.FineractDepositTypes;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.AccountTransferData;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersFromAccountType;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItems;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItemsFromAccount;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItemsToAccountType;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsClientIdAccountsResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetClientsSavingsAccounts;
@@ -67,7 +71,7 @@ public class TransfersQueryServiceImpl implements TransfersQueryService {
         accessPolicyEvaluator.authorize(jwt, ConsumerAction.TRANSFER_LIST);
         Long clientId = userClientResolver.resolveClientId(jwt);
         Map<Long, TransferLegs> legsByTransferId = collectLegs(jwt, clientId);
-        resolveExternalDestinations(legsByTransferId);
+        resolveExternalCounterparties(legsByTransferId);
         List<TransferLegs> matches = legsByTransferId.values().stream()
                 .filter(legs -> withinRange(legs.transfer.getTransferDate(), query.getFromDate(), query.getToDate()))
                 .sorted(newestFirst())
@@ -102,53 +106,71 @@ public class TransfersQueryServiceImpl implements TransfersQueryService {
         List<GetClientsSavingsAccounts> savingsAccounts = accounts.getSavingsAccounts().stream()
                 .filter(FineractDepositTypes::isPlainSavings)
                 .toList();
+        Set<Long> reversedTransferIds = new HashSet<>();
         for (GetClientsSavingsAccounts account : savingsAccounts) {
             Long accountId = account.getId();
             accessPolicyEvaluator.authorize(jwt, ConsumerAction.SAVINGS_VIEW, accountId,
                     TransferQueryAccessDeniedException::new);
             SavingsAccountData details = fetch(() ->
                     transferFineractClient.retrieveSavingsAccount(accountId, null, null, TRANSACTIONS_ASSOCIATION));
-            mergeAccountLegs(legsByTransferId, details);
+            mergeAccountLegs(legsByTransferId, reversedTransferIds, details);
         }
+        legsByTransferId.keySet().removeAll(reversedTransferIds);
         return legsByTransferId;
     }
 
-    private void resolveExternalDestinations(Map<Long, TransferLegs> legsByTransferId) {
+    private void resolveExternalCounterparties(Map<Long, TransferLegs> legsByTransferId) {
         Iterator<TransferLegs> legsIterator = legsByTransferId.values().iterator();
         while (legsIterator.hasNext()) {
             TransferLegs legs = legsIterator.next();
-            if (legs.toAccountNo != null) {
+            if (legs.fromAccountNo != null && legs.toAccountNo != null) {
                 continue;
             }
             GetAccountTransfersPageItems details = fetch(() -> transferFineractClient.retrieveOneAccountTransfer(legs.transfer.getId()));
-            if (isLoanDestination(details)) {
+            if (isLoanTransfer(details) || isReversed(details)) {
                 legsIterator.remove();
-            } else {
-                legs.toAccountNo = destinationAccountNo(details);
+                continue;
+            }
+            if (legs.toAccountNo == null) {
+                legs.toAccountNo = formatAccountNo(details == null ? null : details.getToAccount());
+            }
+            if (legs.fromAccountNo == null) {
+                legs.fromAccountNo = formatAccountNo(details == null ? null : details.getFromAccount());
             }
         }
     }
 
-    private static boolean isLoanDestination(GetAccountTransfersPageItems details) {
+    private static boolean isLoanTransfer(GetAccountTransfersPageItems details) {
         if (details == null) {
             return false;
         }
+        GetAccountTransfersFromAccountType fromAccountType = details.getFromAccountType();
         GetAccountTransfersPageItemsToAccountType toAccountType = details.getToAccountType();
-        return toAccountType != null && LOAN_ACCOUNT_TYPE_ID.equals(toAccountType.getId());
+        return (fromAccountType != null && LOAN_ACCOUNT_TYPE_ID.equals(fromAccountType.getId()))
+                || (toAccountType != null && LOAN_ACCOUNT_TYPE_ID.equals(toAccountType.getId()));
     }
 
-    private static String destinationAccountNo(GetAccountTransfersPageItems details) {
-        if (details == null || details.getToAccount() == null || details.getToAccount().getAccountNo() == null) {
+    private static boolean isReversed(GetAccountTransfersPageItems details) {
+        return details != null && Boolean.TRUE.equals(details.getReversed());
+    }
+
+    private static boolean isReversed(SavingsAccountTransactionData transaction, AccountTransferData transfer) {
+        return Boolean.TRUE.equals(transaction.getReversed()) || Boolean.TRUE.equals(transfer.getReversed());
+    }
+
+    private static String formatAccountNo(GetAccountTransfersPageItemsFromAccount account) {
+        if (account == null || account.getAccountNo() == null) {
             return null;
         }
-        String accountNo = String.valueOf(details.getToAccount().getAccountNo());
+        String accountNo = String.valueOf(account.getAccountNo());
         if (accountNo.length() >= ACCOUNT_NO_PADDED_WIDTH) {
             return accountNo;
         }
         return ACCOUNT_NO_PAD_CHAR.repeat(ACCOUNT_NO_PADDED_WIDTH - accountNo.length()) + accountNo;
     }
 
-    private static void mergeAccountLegs(Map<Long, TransferLegs> legsByTransferId, SavingsAccountData details) {
+    private static void mergeAccountLegs(
+            Map<Long, TransferLegs> legsByTransferId, Set<Long> reversedTransferIds, SavingsAccountData details) {
         if (details == null || details.getTransactions() == null) {
             return;
         }
@@ -157,9 +179,14 @@ public class TransfersQueryServiceImpl implements TransfersQueryService {
             if (transfer == null || transfer.getId() == null) {
                 continue;
             }
+            if (isReversed(transaction, transfer)) {
+                reversedTransferIds.add(transfer.getId());
+                continue;
+            }
             TransferLegs legs = legsByTransferId.computeIfAbsent(transfer.getId(), id -> new TransferLegs(transfer));
             if (isWithdrawal(transaction)) {
                 legs.fromAccountNo = details.getAccountNo();
+                legs.outgoing = true;
             } else {
                 legs.toAccountNo = details.getAccountNo();
             }
@@ -197,7 +224,7 @@ public class TransfersQueryServiceImpl implements TransfersQueryService {
                 .currency(transfer.getCurrency() == null ? null : transfer.getCurrency().getCode())
                 .fromAccount(legs.fromAccountNo)
                 .toAccount(legs.toAccountNo)
-                .direction(legs.fromAccountNo != null ? TransferDirection.OUTGOING : TransferDirection.INCOMING)
+                .direction(legs.outgoing ? TransferDirection.OUTGOING : TransferDirection.INCOMING)
                 .build();
     }
 
@@ -213,6 +240,7 @@ public class TransfersQueryServiceImpl implements TransfersQueryService {
         private final AccountTransferData transfer;
         private String fromAccountNo;
         private String toAccountNo;
+        private boolean outgoing;
 
         private TransferLegs(AccountTransferData transfer) {
             this.transfer = transfer;

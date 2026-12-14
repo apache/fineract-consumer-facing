@@ -42,6 +42,7 @@ import org.apache.fineract.consumer.infrastructure.access.service.UserClientReso
 import org.apache.fineract.consumer.infrastructure.fineractclient.data.FineractDepositTypes;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.AccountTransferData;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.CurrencyData;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersFromAccountType;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItems;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItemsFromAccount;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetAccountTransfersPageItemsToAccountType;
@@ -171,6 +172,17 @@ class TransfersQueryServiceImplTest {
                 .toAccount(new GetAccountTransfersPageItemsFromAccount().accountNo(destinationAccountNo)));
     }
 
+    private void givenTransferSourceType(Long transferId, Long accountTypeId) {
+        when(transferFineractClient.retrieveOneAccountTransfer(transferId)).thenReturn(new GetAccountTransfersPageItems()
+                .fromAccountType(new GetAccountTransfersFromAccountType().id(accountTypeId)));
+    }
+
+    private void givenTransferSourceAccount(Long transferId, Long sourceAccountNo) {
+        when(transferFineractClient.retrieveOneAccountTransfer(transferId)).thenReturn(new GetAccountTransfersPageItems()
+                .fromAccountType(new GetAccountTransfersFromAccountType().id(SAVINGS_ACCOUNT_TYPE_ID))
+                .fromAccount(new GetAccountTransfersPageItemsFromAccount().accountNo(sourceAccountNo)));
+    }
+
     @Test
     void listTransfersKeepsOnlyTransferLegsAndMapsOutgoing() {
         Jwt jwt = jwt();
@@ -289,6 +301,82 @@ class TransfersQueryServiceImplTest {
         assertThat(result.get(0).getDirection()).isEqualTo(TransferDirection.INCOMING);
         assertThat(result.get(0).getFromAccount()).isNull();
         assertThat(result.get(0).getToAccount()).isEqualTo(ACCOUNT_A_NO);
+    }
+
+    @Test
+    void listTransfersPrunesIncomingTransfersWhoseSourceIsALoan() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO, depositLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_100)));
+        givenTransferSourceType(TRANSFER_ID, LOAN_ACCOUNT_TYPE_ID);
+
+        assertThat(service.listTransfers(jwt, query(0, 20, null, null)).getContent()).isEmpty();
+        verify(transferFineractClient).retrieveOneAccountTransfer(TRANSFER_ID);
+    }
+
+    @Test
+    void listTransfersResolvesExternalSourceAccountAndKeepsIncomingDirection() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO, depositLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_50)));
+        givenTransferSourceAccount(TRANSFER_ID, BENEFICIARY_ACCOUNT_NO);
+
+        List<TransferQueryData> result = service.listTransfers(jwt, query(0, 20, null, null)).getContent();
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getTransferId()).isEqualTo(TRANSFER_ID);
+        assertThat(result.get(0).getDirection()).isEqualTo(TransferDirection.INCOMING);
+        assertThat(result.get(0).getFromAccount()).isEqualTo(BENEFICIARY_ACCOUNT_NO_PADDED);
+        assertThat(result.get(0).getToAccount()).isEqualTo(ACCOUNT_A_NO);
+        verify(transferFineractClient).retrieveOneAccountTransfer(TRANSFER_ID);
+    }
+
+    @Test
+    void listTransfersExcludesReversedTransactions() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO,
+                withdrawalLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_100)).reversed(true));
+
+        assertThat(service.listTransfers(jwt, query(0, 20, null, null)).getContent()).isEmpty();
+        verify(transferFineractClient, never()).retrieveOneAccountTransfer(any());
+    }
+
+    @Test
+    void listTransfersExcludesTransfersMarkedReversedOnTransferData() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO,
+                withdrawalLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_100).reversed(true)));
+
+        assertThat(service.listTransfers(jwt, query(0, 20, null, null)).getContent()).isEmpty();
+        verify(transferFineractClient, never()).retrieveOneAccountTransfer(any());
+    }
+
+    @Test
+    void listTransfersExcludesInternalTransferWhenEitherLegIsReversed() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID), account(ACCOUNT_B_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO, withdrawalLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_50)));
+        givenTransactions(ACCOUNT_B_ID, ACCOUNT_B_NO,
+                depositLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_50)).reversed(true));
+
+        assertThat(service.listTransfers(jwt, query(0, 20, null, null)).getContent()).isEmpty();
+        verify(transferFineractClient, never()).retrieveOneAccountTransfer(any());
+    }
+
+    @Test
+    void listTransfersExcludesTransfersMarkedReversedOnTransferDetail() {
+        Jwt jwt = jwt();
+        givenAccounts(jwt, account(ACCOUNT_A_ID));
+        givenTransactions(ACCOUNT_A_ID, ACCOUNT_A_NO, withdrawalLeg(transfer(TRANSFER_ID, DATE_NEWER, AMOUNT_100)));
+        when(transferFineractClient.retrieveOneAccountTransfer(TRANSFER_ID))
+                .thenReturn(new GetAccountTransfersPageItems()
+                        .toAccountType(new GetAccountTransfersPageItemsToAccountType().id(SAVINGS_ACCOUNT_TYPE_ID))
+                        .reversed(true));
+
+        assertThat(service.listTransfers(jwt, query(0, 20, null, null)).getContent()).isEmpty();
+        verify(transferFineractClient).retrieveOneAccountTransfer(TRANSFER_ID);
     }
 
     @Test
