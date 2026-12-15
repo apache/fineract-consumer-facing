@@ -34,6 +34,7 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetStandingInstructionHistoryPageItemsResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.BusinessDateFineractClient;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.FineractCaller;
+import org.apache.fineract.consumer.infrastructure.fineractclient.service.RunHistoryPageLimitExceededException;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClient;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferFrequency;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferQueryConstants;
@@ -48,6 +49,8 @@ import org.apache.fineract.consumer.scheduledtransfers.query.exception.Scheduled
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryNotFoundException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryUpstreamUnavailableException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunHistoryTooLargeException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunWindowInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.repository.ScheduledTransferQueryRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -161,9 +164,13 @@ public class ScheduledTransfersQueryServiceImpl implements ScheduledTransfersQue
         } else {
             fromDate = toDate != null ? toDate.minusMonths(DEFAULT_RUN_WINDOW_MONTHS) : defaultRunsFromDate();
         }
-        List<GetStandingInstructionHistoryPageItemsResponse> history = fetch(
-                () -> standingInstructionFineractClient.listSavingsAccountRunHistory(
-                        clientId, sourceAccountId, fromDate, toDate));
+        List<GetStandingInstructionHistoryPageItemsResponse> history;
+        try {
+            history = fetch(() -> standingInstructionFineractClient.listSavingsAccountRunHistory(
+                    clientId, sourceAccountId, fromDate, toDate));
+        } catch (RunHistoryPageLimitExceededException e) {
+            throw new ScheduledTransferRunHistoryTooLargeException(e);
+        }
         List<ScheduledTransferRunQueryData> runs = new ArrayList<>();
         for (GetStandingInstructionHistoryPageItemsResponse run : history) {
             if (instructionId.equals(run.getStandingInstructionId())) {
@@ -185,7 +192,7 @@ public class ScheduledTransfersQueryServiceImpl implements ScheduledTransfersQue
     private void requireWithinMaxWindow(LocalDate fromDate, LocalDate toDate) {
         LocalDate end = toDate != null ? toDate : fineractToday();
         if (end.isAfter(fromDate.plusMonths(MAX_RUN_WINDOW_MONTHS).plusDays(RUN_WINDOW_GRACE_DAYS))) {
-            throw new ScheduledTransferQueryInvalidException();
+            throw new ScheduledTransferRunWindowInvalidException(MAX_RUN_WINDOW_MONTHS);
         }
     }
 

@@ -51,6 +51,8 @@ public class StandingInstructionFineractClientImpl implements StandingInstructio
     // Fineract returns at most 100 rows per page whatever limit asks for (apache/fineract#7251), and a page shorter
     // than the one asked for is taken as the last, so the size asked for must not exceed that.
     static final int PAGE_SIZE = 100;
+    // A request reads at most this many pages of run history, so its cost cannot grow with the account's history.
+    static final int MAX_RUN_HISTORY_PAGES = 50;
     static final String INSTRUCTION_ORDER = "atsi.id";
     static final String RUN_ORDER = "atsih.id";
     static final String ASCENDING = "ASC";
@@ -92,6 +94,7 @@ public class StandingInstructionFineractClientImpl implements StandingInstructio
             Long clientId, Long savingsAccountId, LocalDate fromDate, LocalDate toDate) {
         List<GetStandingInstructionHistoryPageItemsResponse> window = new ArrayList<>();
         int offset = 0;
+        int pagesRead = 0;
         while (true) {
             GetStandingInstructionRunHistoryResponse page = standingInstructionsHistoryApi
                     .retrieveAllStandingInstructionHistory(null, offset, PAGE_SIZE, RUN_ORDER, DESCENDING, null, null,
@@ -115,6 +118,9 @@ public class StandingInstructionFineractClientImpl implements StandingInstructio
             // stopped holding, the scan would end early and silently drop runs that are inside the window.
             if (reachedOlderRuns || items.size() < PAGE_SIZE || (total != null && offset >= total)) {
                 return window;
+            }
+            if (++pagesRead >= MAX_RUN_HISTORY_PAGES) {
+                throw new RunHistoryPageLimitExceededException(MAX_RUN_HISTORY_PAGES);
             }
         }
     }

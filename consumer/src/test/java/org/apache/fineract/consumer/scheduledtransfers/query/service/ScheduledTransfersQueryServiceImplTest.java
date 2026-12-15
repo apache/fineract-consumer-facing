@@ -48,6 +48,7 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetStandingInstructionHistoryPageItemsResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetStatusStandingInstructionSwagger;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.BusinessDateFineractClient;
+import org.apache.fineract.consumer.infrastructure.fineractclient.service.RunHistoryPageLimitExceededException;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClient;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferFrequency;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferQueryConstants;
@@ -62,6 +63,8 @@ import org.apache.fineract.consumer.scheduledtransfers.query.exception.Scheduled
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryNotFoundException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryUpstreamUnavailableException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunHistoryTooLargeException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunWindowInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.repository.ScheduledTransferQueryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -527,7 +530,7 @@ class ScheduledTransfersQueryServiceImplTest {
         LocalDate epoch = LocalDate.of(1970, 1, 1);
 
         assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(epoch, null)))
-                .isInstanceOf(ScheduledTransferQueryInvalidException.class);
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
         verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
     }
 
@@ -537,7 +540,7 @@ class ScheduledTransfersQueryServiceImplTest {
         LocalDate to = LocalDate.of(2030, 1, 1);
 
         assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, to)))
-                .isInstanceOf(ScheduledTransferQueryInvalidException.class);
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
         verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
     }
 
@@ -557,7 +560,7 @@ class ScheduledTransfersQueryServiceImplTest {
         LocalDate to = from.plusMonths(12).plusDays(3);
 
         assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, to)))
-                .isInstanceOf(ScheduledTransferQueryInvalidException.class);
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
         verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
     }
 
@@ -573,11 +576,21 @@ class ScheduledTransfersQueryServiceImplTest {
     }
 
     @Test
+    void runHistoryThatNeedsTooManyFineractPagesIsRejected() {
+        when(standingInstructionFineractClient.listSavingsAccountRunHistory(any(), any(), any(), any()))
+                .thenThrow(new RunHistoryPageLimitExceededException(50));
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runs(0, 20)))
+                .isInstanceOf(ScheduledTransferRunHistoryTooLargeException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferRunHistoryTooLargeException.CODE);
+    }
+
+    @Test
     void runHistoryRejectsAnOpenEndedWindowMoreThanTheGraceDaysPastTwelveMonths() {
         LocalDate from = TODAY.minusMonths(12).minusDays(3);
 
         assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, null)))
-                .isInstanceOf(ScheduledTransferQueryInvalidException.class);
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
         verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
     }
 

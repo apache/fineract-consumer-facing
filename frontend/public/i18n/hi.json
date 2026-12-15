@@ -639,6 +639,8 @@
   "error.msg.consumer.scheduledtransfers.command.upstream.unavailable": "नियमित ट्रांसफ़र अस्थायी रूप से अनुपलब्ध हैं। कृपया बाद में पुनः प्रयास करें।",
   "error.msg.consumer.scheduledtransfers.query.access.denied": "आपके पास इस नियमित ट्रांसफ़र तक पहुँच नहीं है।",
   "error.msg.consumer.scheduledtransfers.query.invalid": "रन इतिहास का वह पृष्ठ नहीं दिखाया जा सकता।",
+  "error.msg.consumer.scheduledtransfers.query.window.invalid": "यह तारीख़ सीमा बहुत बड़ी है। 12 महीने या उससे कम की सीमा चुनें।",
+  "error.msg.consumer.scheduledtransfers.query.history.too.large": "इस तारीख़ सीमा के लिए रन इतिहास दिखाने के लिए बहुत बड़ा है। कोई छोटी या हाल की सीमा चुनें।",
   "error.msg.consumer.scheduledtransfers.query.not.found": "हमें वह नियमित ट्रांसफ़र नहीं मिला।",
   "error.msg.consumer.scheduledtransfers.query.upstream.unavailable": "नियमित ट्रांसफ़र अस्थायी रूप से अनुपलब्ध हैं। कृपया बाद में पुनः प्रयास करें।"
 }
