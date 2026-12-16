@@ -17,16 +17,16 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Fails a PR whose commits GitHub does not report as Verified, and explains why in a PR comment."""
+"""Reports in a commit status whether GitHub shows a PR's commits as Verified, and explains any problem in a PR comment."""
 
 import json
 import os
 import re
-import sys
 import urllib.error
 import urllib.request
 
 MARKER = "<!-- signed-commits -->"
+STATUS_CONTEXT = "Signed commits"
 MAX_COMMITS = 250
 CONTRIBUTING = (
     "https://github.com/apache/fineract-consumer-facing"
@@ -130,6 +130,26 @@ def paginate(path):
         if len(batch) < 100:
             return items
         page += 1
+
+
+def find_pull_request(repo, head_sha):
+    # Not /commits/{sha}/pulls: it leaves out open PRs from forks.
+    pulls = paginate(f"/repos/{repo}/pulls?state=open")
+    return next((pull for pull in pulls if pull["head"]["sha"] == head_sha), None)
+
+
+def set_status(repo, head_sha, state, description):
+    run = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    api(
+        "POST",
+        f"/repos/{repo}/statuses/{head_sha}",
+        {
+            "context": STATUS_CONTEXT,
+            "state": state,
+            "description": description,
+            "target_url": run,
+        },
+    )
 
 
 def defuse_references(text):
@@ -244,7 +264,13 @@ def sync_comment(repo, pr_number, body):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    pr_number = int(os.environ["PR_NUMBER"])
+    head_sha = os.environ["HEAD_SHA"]
+
+    pull = find_pull_request(repo, head_sha)
+    if pull is None:
+        print(f"{head_sha} is no longer the head of an open PR; nothing to check.")
+        return
+    pr_number = pull["number"]
 
     commits = paginate(f"/repos/{repo}/pulls/{pr_number}/commits")
     checked = commits[:MAX_COMMITS]
@@ -261,26 +287,22 @@ def main():
         print(f"{icon} {commit['sha'][:8]} {reason_of(commit)}")
 
     if not unverified:
+        set_status(repo, head_sha, "success", f"All {len(checked)} commit(s) verified")
         action = sync_comment(repo, pr_number, None)
         print(f"All {len(checked)} commit(s) verified. Comment: {action}.")
-        return 0
+        return
 
-    for commit in unverified:
-        print(
-            f"::error title=Unverified commit::Commit {commit['sha'][:8]} is not "
-            f"verified by GitHub ({reason_of(commit)})."
-        )
-
+    # The run still succeeds: it belongs to the default branch, not to the PR.
+    set_status(
+        repo,
+        head_sha,
+        "failure",
+        f"{len(unverified)} of {len(checked)} commit(s) not verified, see the comment",
+    )
     body = build_body(unverified, len(checked), truncated)
     action = sync_comment(repo, pr_number, body)
     print(f"Comment {action}.")
 
-    print(
-        f"::error::{len(unverified)} of {len(checked)} commit(s) are not verified by "
-        "GitHub. See the comment on the pull request."
-    )
-    return 1
-
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

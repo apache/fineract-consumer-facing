@@ -150,7 +150,7 @@ CI gates every pull request on:
 ## Signing your commits
 
 All commits must be signed, and every commit on a pull request must show as
-**Verified** on GitHub. A CI check (`Fineract Signed Commits Check`) fails the pull
+**Verified** on GitHub. A CI check (`Signed commits`) fails the pull
 request otherwise and posts a comment explaining which commits failed, why, and how to
 fix them.
 

@@ -19,11 +19,12 @@ name: Fineract Signed Commits Check
 
 on:
   # zizmor: ignore[dangerous-triggers] (needed to comment on fork PRs. never runs PR code)
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: ["Signed Commits Signal"]
+    types: [completed]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 
 permissions: {}
@@ -31,11 +32,13 @@ permissions: {}
 jobs:
   verify-signatures:
     name: Verify Commit Signatures
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
     steps:
       - name: Check out this repository's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,5 +50,5 @@ jobs:
       - name: Verify signatures and report
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: python3 .github/scripts/check_commit_signatures.py
