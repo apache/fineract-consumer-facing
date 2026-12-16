@@ -23,10 +23,12 @@ import static org.apache.fineract.consumer.infrastructure.fineractclient.service
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.DELETE_COMMAND;
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.DESCENDING;
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.INSTRUCTION_ORDER;
+import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.MAX_RUN_HISTORY_PAGES;
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.PAGE_SIZE;
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.RUN_ORDER;
 import static org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClientImpl.SAVINGS_ACCOUNT_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -248,6 +250,31 @@ class StandingInstructionFineractClientImplTest {
         int total = PAGE_SIZE + 1;
         when(runHistoryRequest(0)).thenReturn(page(firstPage, total));
         when(runHistoryRequest(PAGE_SIZE)).thenReturn(page(secondPage, total));
+
+        assertThat(client.listSavingsAccountRunHistory(CLIENT_ID, SAVINGS_ID, null, null)).hasSize(total);
+    }
+
+    @Test
+    void listSavingsAccountRunHistoryGivesUpAfterTheMaximumNumberOfPages() {
+        int total = PAGE_SIZE * (MAX_RUN_HISTORY_PAGES + 1);
+        for (int pageNumber = 0; pageNumber < MAX_RUN_HISTORY_PAGES; pageNumber++) {
+            long first = (long) pageNumber * PAGE_SIZE + 1;
+            when(runHistoryRequest(pageNumber * PAGE_SIZE))
+                    .thenReturn(page(runs(first, first + PAGE_SIZE - 1), total));
+        }
+
+        assertThatThrownBy(() -> client.listSavingsAccountRunHistory(CLIENT_ID, SAVINGS_ID, null, null))
+                .isInstanceOf(RunHistoryPageLimitExceededException.class);
+    }
+
+    @Test
+    void listSavingsAccountRunHistoryReturnsAHistoryThatEndsOnTheLastAllowedPage() {
+        int total = PAGE_SIZE * MAX_RUN_HISTORY_PAGES;
+        for (int pageNumber = 0; pageNumber < MAX_RUN_HISTORY_PAGES; pageNumber++) {
+            long first = (long) pageNumber * PAGE_SIZE + 1;
+            when(runHistoryRequest(pageNumber * PAGE_SIZE))
+                    .thenReturn(page(runs(first, first + PAGE_SIZE - 1), total));
+        }
 
         assertThat(client.listSavingsAccountRunHistory(CLIENT_ID, SAVINGS_ID, null, null)).hasSize(total);
     }

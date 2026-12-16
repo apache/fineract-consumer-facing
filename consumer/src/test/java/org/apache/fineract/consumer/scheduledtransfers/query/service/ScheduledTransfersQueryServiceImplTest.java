@@ -48,6 +48,7 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetStandingInstructionHistoryPageItemsResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetStatusStandingInstructionSwagger;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.BusinessDateFineractClient;
+import org.apache.fineract.consumer.infrastructure.fineractclient.service.RunHistoryPageLimitExceededException;
 import org.apache.fineract.consumer.infrastructure.fineractclient.service.StandingInstructionFineractClient;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferFrequency;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferQueryConstants;
@@ -62,6 +63,8 @@ import org.apache.fineract.consumer.scheduledtransfers.query.exception.Scheduled
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryNotFoundException;
 import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferQueryUpstreamUnavailableException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunHistoryTooLargeException;
+import org.apache.fineract.consumer.scheduledtransfers.query.exception.ScheduledTransferRunWindowInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.query.repository.ScheduledTransferQueryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -504,12 +507,11 @@ class ScheduledTransfersQueryServiceImplTest {
 
     @Test
     void runHistoryWithOnlyAFromDateLeavesTheEndOpen() {
-        LocalDate from = LocalDate.of(2028, 1, 1);
+        LocalDate from = TODAY.minusMonths(6);
 
         service.listRuns(jwt(), runsBetween(from, null));
 
         verify(standingInstructionFineractClient).listSavingsAccountRunHistory(CLIENT_ID, FROM_SAVINGS_ID, from, null);
-        verify(businessDateFineractClient, never()).today();
     }
 
     @Test
@@ -521,6 +523,75 @@ class ScheduledTransfersQueryServiceImplTest {
         verify(standingInstructionFineractClient)
                 .listSavingsAccountRunHistory(CLIENT_ID, FROM_SAVINGS_ID, to.minusMonths(12), to);
         verify(businessDateFineractClient, never()).today();
+    }
+
+    @Test
+    void runHistoryRejectsAnEpochFromDateWhenTheEndIsOpen() {
+        LocalDate epoch = LocalDate.of(1970, 1, 1);
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(epoch, null)))
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
+        verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
+    }
+
+    @Test
+    void runHistoryRejectsAnExplicitWindowWiderThanTwelveMonths() {
+        LocalDate from = LocalDate.of(1970, 1, 1);
+        LocalDate to = LocalDate.of(2030, 1, 1);
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, to)))
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
+        verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
+    }
+
+    @Test
+    void runHistoryAcceptsAWindowAtTheTwelveMonthLimitPlusTheGraceDays() {
+        LocalDate from = LocalDate.of(2028, 1, 1);
+        LocalDate to = from.plusMonths(12).plusDays(2);
+
+        service.listRuns(jwt(), runsBetween(from, to));
+
+        verify(standingInstructionFineractClient).listSavingsAccountRunHistory(CLIENT_ID, FROM_SAVINGS_ID, from, to);
+    }
+
+    @Test
+    void runHistoryRejectsAWindowOneDayPastTheLimitPlusTheGraceDays() {
+        LocalDate from = LocalDate.of(2028, 1, 1);
+        LocalDate to = from.plusMonths(12).plusDays(3);
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, to)))
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
+        verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
+    }
+
+    @Test
+    void runHistoryAcceptsTheBrowsersDefaultViewWhenFineractsDateIsAhead() {
+        // The default view sends only fromDate, a year back by the browser's date; Fineract's date can be a day or
+        // two ahead of that.
+        LocalDate from = TODAY.minusMonths(12).minusDays(1);
+
+        service.listRuns(jwt(), runsBetween(from, null));
+
+        verify(standingInstructionFineractClient).listSavingsAccountRunHistory(CLIENT_ID, FROM_SAVINGS_ID, from, null);
+    }
+
+    @Test
+    void runHistoryThatNeedsTooManyFineractPagesIsRejected() {
+        when(standingInstructionFineractClient.listSavingsAccountRunHistory(any(), any(), any(), any()))
+                .thenThrow(new RunHistoryPageLimitExceededException(50));
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runs(0, 20)))
+                .isInstanceOf(ScheduledTransferRunHistoryTooLargeException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferRunHistoryTooLargeException.CODE);
+    }
+
+    @Test
+    void runHistoryRejectsAnOpenEndedWindowMoreThanTheGraceDaysPastTwelveMonths() {
+        LocalDate from = TODAY.minusMonths(12).minusDays(3);
+
+        assertThatThrownBy(() -> service.listRuns(jwt(), runsBetween(from, null)))
+                .isInstanceOf(ScheduledTransferRunWindowInvalidException.class);
+        verify(standingInstructionFineractClient, never()).listSavingsAccountRunHistory(any(), any(), any(), any());
     }
 
     @Test

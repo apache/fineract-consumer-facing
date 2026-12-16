@@ -639,6 +639,8 @@
   "error.msg.consumer.scheduledtransfers.command.upstream.unavailable": "Scheduled transfers are temporarily unavailable. Please try again later.",
   "error.msg.consumer.scheduledtransfers.query.access.denied": "You don't have access to this scheduled transfer.",
   "error.msg.consumer.scheduledtransfers.query.invalid": "That page of run history can't be shown.",
+  "error.msg.consumer.scheduledtransfers.query.window.invalid": "That date range is too wide. Choose a range of 12 months or less.",
+  "error.msg.consumer.scheduledtransfers.query.history.too.large": "There is too much run history to show for that date range. Try a shorter or more recent range.",
   "error.msg.consumer.scheduledtransfers.query.not.found": "We couldn't find that scheduled transfer.",
   "error.msg.consumer.scheduledtransfers.query.upstream.unavailable": "Scheduled transfers are temporarily unavailable. Please try again later."
 }
