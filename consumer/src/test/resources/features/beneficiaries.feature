@@ -47,3 +47,17 @@ Feature: Consumer beneficiaries
     Then my beneficiary list is empty
     When I initiate a transfer to the target account
     Then the transfer is rejected as a forbidden destination
+
+  Scenario: Fixed deposit accounts cannot be registered as beneficiaries
+    Given another client owns a fixed deposit account
+    When I attempt to register the non-savings deposit account as a beneficiary
+    Then the beneficiary is rejected as an invalid account
+    And no beneficiary verification email was sent
+    And my beneficiary list is empty
+
+  Scenario: Recurring deposit accounts cannot be registered as beneficiaries
+    Given another client owns a recurring deposit account
+    When I attempt to register the non-savings deposit account as a beneficiary
+    Then the beneficiary is rejected as an invalid account
+    And no beneficiary verification email was sent
+    And my beneficiary list is empty

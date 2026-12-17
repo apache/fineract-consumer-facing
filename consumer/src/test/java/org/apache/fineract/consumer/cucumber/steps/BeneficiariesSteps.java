@@ -28,6 +28,7 @@ import io.cucumber.java.en.When;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import org.apache.fineract.consumer.beneficiaries.command.exception.BeneficiaryAccountInvalidException;
 import org.apache.fineract.consumer.beneficiaries.command.exception.BeneficiaryDuplicateAccountException;
 import org.apache.fineract.consumer.client.api.BeneficiariesCommandControllerApi;
 import org.apache.fineract.consumer.client.api.BeneficiariesQueryControllerApi;
@@ -55,6 +56,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class BeneficiariesSteps {
 
     private static final String DEVICE_FINGERPRINT = "cucumber-beneficiaries-device";
+    private static final int BAD_REQUEST = 400;
     private static final int FORBIDDEN = 403;
     private static final int CONFLICT = 409;
     private static final String BENEFICIARY_NAME = "Cuke Beneficiary";
@@ -72,6 +74,7 @@ public class BeneficiariesSteps {
 
     private RegistrationHelper.BoundUserWithAccounts user;
     private FineractSeeder.SeededTransferTarget target;
+    private FineractSeeder.SeededTransferTarget nonSavingsTarget;
     private BeneficiariesCommandControllerApi beneficiariesCommandApi;
     private BeneficiariesQueryControllerApi beneficiariesQueryApi;
     private TransfersCommandControllerApi transfersApi;
@@ -92,6 +95,16 @@ public class BeneficiariesSteps {
     @Given("another client owns a savings account I can register as a beneficiary")
     public void anotherClientOwnsTargetSavings() {
         target = fineractSeeder.seedTransferTarget();
+    }
+
+    @Given("another client owns a fixed deposit account")
+    public void anotherClientOwnsFixedDepositAccount() {
+        nonSavingsTarget = fineractSeeder.seedFixedDepositTarget();
+    }
+
+    @Given("another client owns a recurring deposit account")
+    public void anotherClientOwnsRecurringDepositAccount() {
+        nonSavingsTarget = fineractSeeder.seedRecurringDepositTarget();
     }
 
     @When("I register the target account as a beneficiary with a transfer limit")
@@ -126,6 +139,29 @@ public class BeneficiariesSteps {
                         .officeName(target.officeName())
                         .accountNumber(target.savingsAccountNumber())
                         .transferLimit(TRANSFER_LIMIT)));
+    }
+
+    @When("I attempt to register the non-savings deposit account as a beneficiary")
+    public void attemptToRegisterNonSavingsDepositAsBeneficiary() {
+        mailpit.deleteMessages(user.email());
+        lastError = captureError(() -> beneficiariesCommandApi.initiateAddBeneficiary(
+                DEVICE_FINGERPRINT,
+                new InitiateAddBeneficiaryCommandRequest()
+                        .name(BENEFICIARY_NAME)
+                        .officeName(nonSavingsTarget.officeName())
+                        .accountNumber(nonSavingsTarget.savingsAccountNumber())
+                        .transferLimit(TRANSFER_LIMIT)));
+    }
+
+    @Then("the beneficiary is rejected as an invalid account")
+    public void rejectedAsInvalidAccount() {
+        assertThat(lastError.status()).isEqualTo(BAD_REQUEST);
+        assertThat(readCode(lastError.contentUTF8())).isEqualTo(BeneficiaryAccountInvalidException.CODE);
+    }
+
+    @Then("no beneficiary verification email was sent")
+    public void noBeneficiaryVerificationEmailSent() {
+        assertThat(mailpit.hasMessages(user.email())).isFalse();
     }
 
     @Then("the beneficiary is rejected as a duplicate account")
