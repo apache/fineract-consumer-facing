@@ -68,6 +68,7 @@ test.describe('loans', () => {
   }) => {
     const outstanding = await fineract.loanOutstanding(signedIn.loan.id);
     await page.goto(`/loans/${signedIn.loan.id}`);
+    await expect(page.getByText('Next due: $2,200.00 on')).toBeVisible();
     await action(page, 'Make a payment').click();
     await expect(page).toHaveURL(new RegExp(`/loans/${signedIn.loan.id}/repay$`));
 
@@ -81,5 +82,8 @@ test.describe('loans', () => {
     await expect
       .poll(() => fineract.loanOutstanding(signedIn.loan.id))
       .toBeCloseTo(outstanding - 100, 2);
+
+    await page.goto(`/loans/${signedIn.loan.id}`);
+    await expect(page.getByText('Next due: $2,100.00 on')).toBeVisible();
   });
 });

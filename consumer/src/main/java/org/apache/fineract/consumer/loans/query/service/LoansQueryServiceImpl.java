@@ -288,20 +288,22 @@ public class LoansQueryServiceImpl implements LoansQueryService {
 
     private LoanAccountQueryData toAccountData(GetLoansLoanIdResponse loan) {
         GetLoansLoanIdSummary summary = loan.getSummary();
-        GetLoansLoanIdRepaymentPeriod nextDue = nextDuePeriod(loan.getRepaymentSchedule());
+        boolean active = loan.getStatus() != null && Boolean.TRUE.equals(loan.getStatus().getActive());
+        // Loans that are not disbursed yet, rejected or withdrawn have a schedule too, but nothing to pay.
+        GetLoansLoanIdRepaymentPeriod nextDue = active ? nextDuePeriod(loan.getRepaymentSchedule()) : null;
         return LoanAccountQueryData.builder()
                 .id(loan.getId())
                 .accountNo(loan.getAccountNo())
                 .productName(loan.getLoanProductName())
                 .status(loan.getStatus() == null ? null : loan.getStatus().getCode())
-                .active(loan.getStatus() != null && Boolean.TRUE.equals(loan.getStatus().getActive()))
+                .active(active)
                 .principalDisbursed(summary == null ? null : summary.getPrincipalDisbursed())
                 .totalOutstanding(summary == null ? null : summary.getTotalOutstanding())
                 .interestOutstanding(summary == null ? null : summary.getInterestOutstanding())
                 .annualInterestRate(loan.getAnnualInterestRate())
                 .currency(loan.getCurrency() == null ? null : loan.getCurrency().getCode())
                 .nextDueDate(nextDue == null ? null : nextDue.getDueDate())
-                .nextDueAmount(nextDue == null ? null : nextDue.getTotalDueForPeriod())
+                .nextDueAmount(nextDue == null ? null : nextDue.getTotalOutstandingForPeriod())
                 .build();
     }
 
@@ -309,7 +311,9 @@ public class LoansQueryServiceImpl implements LoansQueryService {
         if (schedule == null || schedule.getPeriods() == null) {
             return null;
         }
+        // Disbursements are periods too: they have a due date, but no number and no complete flag.
         return schedule.getPeriods().stream()
+                .filter(period -> period.getPeriod() != null)
                 .filter(period -> period.getDueDate() != null)
                 .filter(period -> !Boolean.TRUE.equals(period.getComplete()))
                 .findFirst()

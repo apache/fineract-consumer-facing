@@ -372,16 +372,70 @@ class LoansQueryServiceImplTest {
                 new GetLoansLoanIdRepaymentPeriod().period(1).dueDate(LocalDate.of(2026, 2, 1))
                         .complete(true).totalDueForPeriod(new BigDecimal("100.00")),
                 new GetLoansLoanIdRepaymentPeriod().period(2).dueDate(LocalDate.of(2026, 3, 1))
-                        .complete(false).totalDueForPeriod(new BigDecimal("101.00")),
+                        .complete(false).totalDueForPeriod(new BigDecimal("101.00"))
+                        .totalOutstandingForPeriod(new BigDecimal("61.00")),
                 new GetLoansLoanIdRepaymentPeriod().period(3).dueDate(LocalDate.of(2026, 4, 1))
-                        .complete(false).totalDueForPeriod(new BigDecimal("102.00"))));
-        when(fineractClient.getLoanWithScheduleAndTransactions(LOAN_ID))
-                .thenReturn(new GetLoansLoanIdResponse().id(LOAN_ID).repaymentSchedule(schedule));
+                        .complete(false).totalDueForPeriod(new BigDecimal("102.00"))
+                        .totalOutstandingForPeriod(new BigDecimal("102.00"))));
+        when(fineractClient.getLoanWithScheduleAndTransactions(LOAN_ID)).thenReturn(activeLoan(schedule));
 
         LoanAccountQueryData result = service.getLoan(jwt, LOAN_ID);
 
         assertThat(result.getNextDueDate()).isEqualTo(LocalDate.of(2026, 3, 1));
-        assertThat(result.getNextDueAmount()).isEqualByComparingTo("101.00");
+        assertThat(result.getNextDueAmount()).isEqualByComparingTo("61.00");
+    }
+
+    @Test
+    void getLoanDoesNotTakeNextDueFromDisbursement() {
+        Jwt jwt = jwt();
+        GetLoansLoanIdRepaymentSchedule schedule = new GetLoansLoanIdRepaymentSchedule().periods(List.of(
+                new GetLoansLoanIdRepaymentPeriod().dueDate(LocalDate.of(2026, 1, 1))
+                        .totalDueForPeriod(BigDecimal.ZERO),
+                new GetLoansLoanIdRepaymentPeriod().period(1).dueDate(LocalDate.of(2026, 2, 1))
+                        .complete(true).totalDueForPeriod(new BigDecimal("100.00")),
+                new GetLoansLoanIdRepaymentPeriod().dueDate(LocalDate.of(2026, 2, 15))
+                        .totalDueForPeriod(BigDecimal.ZERO),
+                new GetLoansLoanIdRepaymentPeriod().period(2).dueDate(LocalDate.of(2026, 3, 1))
+                        .complete(false).totalOutstandingForPeriod(new BigDecimal("151.00"))));
+        when(fineractClient.getLoanWithScheduleAndTransactions(LOAN_ID)).thenReturn(activeLoan(schedule));
+
+        LoanAccountQueryData result = service.getLoan(jwt, LOAN_ID);
+
+        assertThat(result.getNextDueDate()).isEqualTo(LocalDate.of(2026, 3, 1));
+        assertThat(result.getNextDueAmount()).isEqualByComparingTo("151.00");
+    }
+
+    @Test
+    void getLoanHasNoNextDueOnceEveryInstallmentIsPaid() {
+        Jwt jwt = jwt();
+        GetLoansLoanIdRepaymentSchedule schedule = new GetLoansLoanIdRepaymentSchedule().periods(List.of(
+                new GetLoansLoanIdRepaymentPeriod().dueDate(LocalDate.of(2026, 1, 1))
+                        .totalDueForPeriod(BigDecimal.ZERO),
+                new GetLoansLoanIdRepaymentPeriod().period(1).dueDate(LocalDate.of(2026, 2, 1))
+                        .complete(true).totalOutstandingForPeriod(BigDecimal.ZERO)));
+        when(fineractClient.getLoanWithScheduleAndTransactions(LOAN_ID)).thenReturn(activeLoan(schedule));
+
+        LoanAccountQueryData result = service.getLoan(jwt, LOAN_ID);
+
+        assertThat(result.getNextDueDate()).isNull();
+        assertThat(result.getNextDueAmount()).isNull();
+    }
+
+    @Test
+    void getLoanHasNoNextDueUnlessActive() {
+        Jwt jwt = jwt();
+        GetLoansLoanIdRepaymentSchedule schedule = new GetLoansLoanIdRepaymentSchedule().periods(List.of(
+                new GetLoansLoanIdRepaymentPeriod().period(1).dueDate(LocalDate.of(2026, 2, 1))
+                        .complete(false).totalOutstandingForPeriod(new BigDecimal("100.00"))));
+        when(fineractClient.getLoanWithScheduleAndTransactions(LOAN_ID))
+                .thenReturn(new GetLoansLoanIdResponse().id(LOAN_ID)
+                        .status(new GetLoansLoanIdStatus().code("loanStatusType.rejected").active(false))
+                        .repaymentSchedule(schedule));
+
+        LoanAccountQueryData result = service.getLoan(jwt, LOAN_ID);
+
+        assertThat(result.getNextDueDate()).isNull();
+        assertThat(result.getNextDueAmount()).isNull();
     }
 
     @Test
@@ -756,6 +810,12 @@ class LoansQueryServiceImplTest {
                 .expectedDisbursementDate(LocalDate.of(2026, 2, 1))
                 .submittedOnDate(LocalDate.of(2026, 1, 25))
                 .build();
+    }
+
+    private static GetLoansLoanIdResponse activeLoan(GetLoansLoanIdRepaymentSchedule schedule) {
+        return new GetLoansLoanIdResponse().id(LOAN_ID)
+                .status(new GetLoansLoanIdStatus().code("loanStatusType.active").active(true))
+                .repaymentSchedule(schedule);
     }
 
     private static GetLoansLoanIdTransactionsTransactionIdResponse transactionOn(Long id, LocalDate date) {
