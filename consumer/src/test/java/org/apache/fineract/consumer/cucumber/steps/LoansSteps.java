@@ -37,6 +37,8 @@ import org.apache.fineract.consumer.client.api.LoansQueryControllerApi;
 import org.apache.fineract.consumer.client.model.LoanAccountListItemQueryData;
 import org.apache.fineract.consumer.client.model.LoanAccountQueryData;
 import org.apache.fineract.consumer.client.model.LoanApplicationCommandData;
+import org.apache.fineract.consumer.client.model.LoanSchedulePreviewQueryRequest;
+import org.apache.fineract.consumer.client.model.LoanScheduleQueryData;
 import org.apache.fineract.consumer.client.model.SubmitLoanApplicationCommandRequest;
 import org.apache.fineract.consumer.cucumber.helpers.ConsumerApiClientFactory;
 import org.apache.fineract.consumer.cucumber.helpers.FineractSeeder;
@@ -69,6 +71,7 @@ public class LoansSteps {
 
     private List<LoanAccountListItemQueryData> listResult;
     private LoanAccountQueryData accountResult;
+    private LoanScheduleQueryData scheduleResult;
     private LoanApplicationCommandData firstSubmission;
     private LoanApplicationCommandData secondSubmission;
     private int loanCountBeforeSubmit;
@@ -153,6 +156,37 @@ public class LoansSteps {
     @Then("the loan request is denied as forbidden")
     public void loanDeniedForbidden() {
         assertThat(errorStatus).isEqualTo(FORBIDDEN);
+    }
+
+    @When("I preview the schedule of 10,000 in three installments")
+    public void previewSchedule() {
+        scheduleResult = loansApi.previewLoanSchedule(new LoanSchedulePreviewQueryRequest()
+                .productId(fineractSeeder.loanProductId())
+                .principal(new BigDecimal("10000"))
+                .loanTermFrequency(3)
+                .loanTermFrequencyType(2)
+                .numberOfRepayments(3)
+                .repaymentEvery(1)
+                .repaymentFrequencyType(2)
+                .interestRatePerPeriod(new BigDecimal("2"))
+                .amortizationType(1)
+                .interestType(1)
+                .interestCalculationPeriodType(1)
+                .transactionProcessingStrategyCode(FineractSeeder.TRANSACTION_PROCESSING_STRATEGY)
+                .expectedDisbursementDate(FIXED_LOCAL_DATE)
+                .submittedOnDate(FIXED_LOCAL_DATE));
+    }
+
+    @Then("the installments follow the disbursement in order and repay 3,333.33, 3,333.33 and 3,333.34")
+    public void installmentsInOrderRepayPrincipalToTheCent() {
+        assertThat(scheduleResult.getPeriods())
+                .extracting(period -> period.getPeriod())
+                .containsExactly(null, 1, 2, 3);
+        assertThat(scheduleResult.getPeriods())
+                .filteredOn(period -> period.getPeriod() != null)
+                .extracting(period -> period.getPrincipalDue())
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("3333.33"), new BigDecimal("3333.33"), new BigDecimal("3333.34"));
     }
 
     @When("I submit a loan application twice with the same idempotency key")

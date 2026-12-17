@@ -33,7 +33,6 @@ import static org.mockito.Mockito.when;
 import feign.FeignException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import org.apache.fineract.consumer.infrastructure.access.data.ConsumerAction;
@@ -494,40 +493,42 @@ class LoansQueryServiceImplTest {
     void calculateScheduleMapsResponse() {
         Jwt jwt = jwt();
         when(userClientResolver.resolveClientId(jwt)).thenReturn(CLIENT_ID);
+        PostLoansRepaymentSchedulePeriods disbursement = new PostLoansRepaymentSchedulePeriods()
+                .dueDate(LocalDate.of(2026, 2, 1))
+                .principalDisbursed(new BigDecimal("5000.00"))
+                .totalDueForPeriod(BigDecimal.ZERO)
+                .principalLoanBalanceOutstanding(new BigDecimal("5000.00"));
         PostLoansRepaymentSchedulePeriods first = new PostLoansRepaymentSchedulePeriods()
                 .period(1)
                 .dueDate(LocalDate.of(2026, 3, 1))
-                .principalDisbursed(400L)
-                .totalDueForPeriod(450L)
-                .principalLoanBalanceOutstanding(4600L);
-        PostLoansRepaymentSchedulePeriods second = new PostLoansRepaymentSchedulePeriods()
-                .period(2)
-                .dueDate(LocalDate.of(2026, 4, 1))
-                .principalDisbursed(410L)
-                .totalDueForPeriod(455L)
-                .principalLoanBalanceOutstanding(4190L);
+                .principalDue(new BigDecimal("400.25"))
+                .totalDueForPeriod(new BigDecimal("450.75"))
+                .principalLoanBalanceOutstanding(new BigDecimal("4599.75"));
         PostLoansResponse response = new PostLoansResponse()
                 .currency(new GetLoansLoanIdCurrency().code("USD"))
-                .totalPrincipalDisbursed(5000L)
+                .totalPrincipalDisbursed(new BigDecimal("5000.00"))
                 .totalInterestCharged(new BigDecimal("540.00"))
                 .totalRepaymentExpected(new BigDecimal("5540.00"))
-                .periods(new LinkedHashSet<>(List.of(first, second)));
+                .periods(List.of(disbursement, first));
         when(fineractClient.previewSchedule(any())).thenReturn(response);
 
         LoanScheduleQueryData result = service.calculateSchedule(jwt, scheduleQuery());
 
         assertThat(result.getCurrency()).isEqualTo("USD");
-        assertThat(result.getTotalPrincipalDisbursed()).isEqualTo(5000L);
+        assertThat(result.getTotalPrincipalDisbursed()).isEqualByComparingTo("5000.00");
         assertThat(result.getTotalInterestCharged()).isEqualByComparingTo("540.00");
         assertThat(result.getTotalRepaymentExpected()).isEqualByComparingTo("5540.00");
         assertThat(result.getPeriods()).hasSize(2);
-        LoanScheduleQueryData.Period period = result.getPeriods().get(0);
-        assertThat(period.getPeriod()).isEqualTo(1);
-        assertThat(period.getDueDate()).isEqualTo(LocalDate.of(2026, 3, 1));
-        assertThat(period.getPrincipalDue()).isEqualTo(400L);
-        assertThat(period.getTotalDueForPeriod()).isEqualTo(450L);
-        assertThat(period.getOutstandingBalance()).isEqualTo(4600L);
-        assertThat(result.getPeriods().get(1).getPeriod()).isEqualTo(2);
+        LoanScheduleQueryData.Period payout = result.getPeriods().get(0);
+        assertThat(payout.getPeriod()).isNull();
+        assertThat(payout.getPrincipalDue()).isNull();
+        assertThat(payout.getOutstandingBalance()).isEqualByComparingTo("5000.00");
+        LoanScheduleQueryData.Period installment = result.getPeriods().get(1);
+        assertThat(installment.getPeriod()).isEqualTo(1);
+        assertThat(installment.getDueDate()).isEqualTo(LocalDate.of(2026, 3, 1));
+        assertThat(installment.getPrincipalDue()).isEqualByComparingTo("400.25");
+        assertThat(installment.getTotalDueForPeriod()).isEqualByComparingTo("450.75");
+        assertThat(installment.getOutstandingBalance()).isEqualByComparingTo("4599.75");
     }
 
     @Test

@@ -36,7 +36,7 @@ import lombok.ToString;
 public final class LoanScheduleQueryData {
 
     private final String currency;
-    private final Long totalPrincipalDisbursed;
+    private final BigDecimal totalPrincipalDisbursed;
     private final BigDecimal totalInterestCharged;
     private final BigDecimal totalRepaymentExpected;
     private final List<Period> periods;
@@ -50,8 +50,8 @@ public final class LoanScheduleQueryData {
 
         private final Integer period;
         private final LocalDate dueDate;
-        private final Long principalDue;
-        private final Long totalDueForPeriod;
-        private final Long outstandingBalance;
+        private final BigDecimal principalDue;
+        private final BigDecimal totalDueForPeriod;
+        private final BigDecimal outstandingBalance;
     }
 }

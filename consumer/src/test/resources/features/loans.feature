@@ -46,6 +46,10 @@ Feature: Consumer loan reads
     When I get the other client's loan account
     Then the loan request is denied as forbidden
 
+  Scenario: A schedule preview lists the installments in order, with their principal to the cent
+    When I preview the schedule of 10,000 in three installments
+    Then the installments follow the disbursement in order and repay 3,333.33, 3,333.33 and 3,333.34
+
   Scenario: Submitting the same loan application twice with one idempotency key creates one loan
     When I submit a loan application twice with the same idempotency key
     Then both submissions return the same loan id
