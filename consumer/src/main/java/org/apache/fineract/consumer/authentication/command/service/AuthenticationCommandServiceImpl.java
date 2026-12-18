@@ -26,9 +26,11 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -171,6 +173,10 @@ public class AuthenticationCommandServiceImpl implements AuthenticationCommandSe
                         REFRESH_REASON_ROTATED_REPLAY);
                 throw new RefreshTokenInvalidException();
             }
+            if (!isSuccessorChainActive(current)) {
+                publishRefreshRejected(current.getUserId(), command.getDeviceFingerprint(), REFRESH_REASON_REVOKED);
+                throw new RefreshTokenInvalidException();
+            }
             predecessor = null;
         } else {
             boolean revoked = current.getRevokedAt() != null;
@@ -282,6 +288,28 @@ public class AuthenticationCommandServiceImpl implements AuthenticationCommandSe
     private boolean withinRotationGrace(RefreshToken token) {
         return token.getRevokedAt() != null
                 && token.getRevokedAt().plus(authenticationProperties.getRotationGraceTtl()).isAfter(Instant.now());
+    }
+
+    private boolean isSuccessorChainActive(RefreshToken rotatedToken) {
+        Set<Long> visited = new HashSet<>();
+        if (rotatedToken.getId() != null) {
+            visited.add(rotatedToken.getId());
+        }
+        Long nextId = rotatedToken.getRotatedTo();
+        while (nextId != null) {
+            if (!visited.add(nextId)) {
+                return false;
+            }
+            RefreshToken successor = refreshTokenCommandRepository.findById(nextId).orElse(null);
+            if (successor == null) {
+                return false;
+            }
+            if (successor.getRotatedTo() == null) {
+                return successor.getRevokedAt() == null && !successor.getExpiresAt().isBefore(Instant.now());
+            }
+            nextId = successor.getRotatedTo();
+        }
+        return false;
     }
 
     private void revokeAllActiveTokens(Long userId) {
