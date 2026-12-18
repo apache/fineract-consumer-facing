@@ -181,12 +181,13 @@ public class LoansSteps {
         assertThat(loansApi.getLoanTransaction(user.loanAccountId(), repaymentId).getReversed()).isTrue();
     }
 
-    @Then("the repayment is listed once as reversed and once as valid")
-    public void repaymentIsListedOnceAsReversedAndOnceAsValid() {
+    // Fineract keeps the old copy of the repayment it booked again, marked as reversed. The list leaves it out.
+    @Then("the repayment is listed once, as valid")
+    public void repaymentIsListedOnceAsValid() {
         assertThat(transactionsResult.getContent())
                 .filteredOn(transaction -> REPAYMENT_DATE.equals(transaction.getDate()))
                 .extracting(LoanTransactionQueryData::getReversed)
-                .containsExactlyInAnyOrder(true, false);
+                .containsExactly(false);
     }
 
     @Given("another client owns a loan account")

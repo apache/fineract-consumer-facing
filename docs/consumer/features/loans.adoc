@@ -31,9 +31,9 @@ All endpoints are rooted at `/api/v1/loans` (`LoansQueryController`). Every endp
 |GET |`/api/v1/loans/template` |Loan application template. Without `productId`: the product catalog as a list of `{id, name}` options. With `productId`: that product's defaults and bounds (principal, repayments, interest rate, amortization, frequency types, processing strategy). |`LOAN_APPLICATION_TEMPLATE_VIEW`; scope `consumer:full`.
 |===
 
-The transactions endpoint returns a page envelope (`LoanTransactionQueryResponse`) with `content`, `page`, `size`, `totalElements`, and `totalPages`. It operates in two modes. Without `fromDate` and `toDate`, the `page`, `size`, and `sort` parameters pass through to Fineract and the envelope carries Fineract's own totals. With either date parameter, the BFF compensates for an upstream gap: Fineract's loan transaction API has no date parameters, so the service fetches up to 10,000 transactions in one upstream page, filters them by date in the BFF, slices the requested page in memory, and computes `totalElements` and `totalPages` itself. Fineract enum-option objects (status, transaction type, charge types, guarantor type) are flattened to their stable `code` string, and account read models carry a boolean `active` flag derived from the status object.
+The transactions endpoint returns a page envelope (`LoanTransactionQueryResponse`) with `content`, `page`, `size`, `totalElements`, and `totalPages`. The BFF pages the list itself: Fineract's loan transaction API has no date parameters and cannot leave out the copies it books again (see below), so the service fetches up to 10,000 transactions in one upstream page, drops those copies, filters by the optional `fromDate` and `toDate`, slices the requested page in memory, and computes `totalElements` and `totalPages` itself. Fineract enum-option objects (status, transaction type, charge types, guarantor type) are flattened to their stable `code` string, and account read models carry a boolean `active` flag derived from the status object.
 
-Every transaction carries a boolean `reversed` flag. Fineract keeps a transaction in the list after staff undo it, and also after it books the transaction again by itself, for example because a new fee changed how a repayment is split. Fineract's `manuallyReversed` is only set in the first case; `reversedOnDate` is set in both, so the BFF derives the flag from either one. Clients must not show a reversed transaction as money that moved.
+Every transaction carries a boolean `reversed` flag. Fineract keeps a transaction in the list after staff undo it, and also after it books the transaction again by itself, for example because a new fee changed how a repayment is split. Fineract's `manuallyReversed` is only set in the first case; `reversedOnDate` is set in both. The list leaves out the old copies that Fineract replaced by itself (`reversedOnDate` set, `manuallyReversed` not), because Fineract is the source of truth and is moving to leave them out of its own list. What staff undid or corrected stays in the list with `reversed` set, and so does the single-transaction read of any transaction with either mark. Clients must not show a reversed transaction as money that moved.
 
 == Command endpoints
 
@@ -80,7 +80,7 @@ The module calls Fineract through the generated OpenAPI Feign client in `consume
 |`POST /v1/loans` |Submit application.
 |`PUT /v1/loans/{loanId}` |Modify application.
 |`POST /v1/loans/{loanId}?command=withdrawnByApplicant` |Withdraw application.
-|`GET /v1/loans/{loanId}/transactions` and `.../{transactionId}` |Transaction list and detail. In date-filtered mode the list is fetched as a single upstream page of up to 10,000 rows.
+|`GET /v1/loans/{loanId}/transactions` and `.../{transactionId}` |Transaction list and detail. The list is fetched as a single upstream page of up to 10,000 rows.
 |`GET /v1/loans/{loanId}/charges` and `.../{chargeId}` |Charge list and detail.
 |`GET /v1/loans/{loanId}/guarantors` |Guarantor list.
 |`GET /v1/loanproducts` and `/v1/loanproducts/{productId}` |Product catalog and product detail template.
@@ -100,11 +100,11 @@ The loans module owns no database tables, entities, or repositories; it is a sta
 
 Unit tests (JUnit 5, mocked dependencies):
 
-* `LoansQueryServiceImplTest`: list mapping, the inactive flag when the status object is missing, empty-list handling, upstream failure translation, transaction page passthrough (Fineract totals carried into the envelope), the empty envelope when Fineract returns no content, date-filtered mode (BFF-computed totals, slicing of the requested page, and the empty page past the end of the filtered set), and ABAC denial.
+* `LoansQueryServiceImplTest`: list mapping, the inactive flag when the status object is missing, empty-list handling, upstream failure translation, BFF-computed totals and paging, the empty envelope when Fineract returns no content, the copies Fineract booked again being left out of the list and its totals, date-filtered mode (slicing of the requested page and the empty page past the end of the filtered set), and ABAC denial.
 * `LoansCommandServiceImplTest`: submit authorization, ownership cache not evicted on upstream failure, derived idempotency key set before the upstream call and cleared after (including on failure) for submit, modify, and withdraw, and 425 replay translation.
 * `LoansCommandControllerTest`: each command passes the idempotency key into its command object and rejects a malformed key.
 
-End-to-end tests (Cucumber, `src/test/resources/features/loans.feature`, glue in `LoansSteps`): list own accounts, get own account, unauthenticated list rejected with 401, the reversed flag of a repayment that staff undid and of one that Fineract booked again, reading another client's loan denied with 403, double submit with one idempotency key creates exactly one loan, and submit without an idempotency key rejected. The savings-to-loan repayment path is exercised end to end in `transfers.feature` (transfer to own loan, denial when targeting another client's loan, exclusion from transfer history).
+End-to-end tests (Cucumber, `src/test/resources/features/loans.feature`, glue in `LoansSteps`): list own accounts, get own account, unauthenticated list rejected with 401, the reversed flag of a repayment that staff undid, and the old copy of one that Fineract booked again being left out of the list, reading another client's loan denied with 403, double submit with one idempotency key creates exactly one loan, and submit without an idempotency key rejected. The savings-to-loan repayment path is exercised end to end in `transfers.feature` (transfer to own loan, denial when targeting another client's loan, exclusion from transfer history).
 
 Playwright specs (`frontend/playwright/tests/loans.spec.ts`) cover the loans UI against the full stack: the route guard redirect for unauthenticated access, the make-a-payment button hidden unless the loan is active, the mark on a reversed transaction, the full repay flow (loan detail, repay form, OTP step-up, confirm, success), and the error snackbar on a wrong OTP.
 
@@ -119,6 +119,6 @@ Playwright specs (`frontend/playwright/tests/loans.spec.ts`) cover the loans UI 
 == Limitations and future work
 
 * *No server-side draft.* An application form abandoned before submit is lost with the browser session; supporting resumable drafts would require the module's first BFF table.
-* *Transaction date filtering happens in the BFF.* Fineract's loan transaction API has no date parameters, so a date-filtered request fetches up to 10,000 transactions in one upstream call and filters in memory; a loan with more transactions than that would return a truncated result, and each filtered request re-fetches the full set.
+* *Transaction paging and filtering happen in the BFF.* Fineract's loan transaction API has no date parameters and cannot leave out the copies it books again, so every list request fetches up to 10,000 transactions in one upstream call and filters in memory; a loan with more transactions than that would return a truncated result, and each filtered request re-fetches the full set.
 * *Statuses are raw Fineract code strings.* Clients must know the upstream vocabulary (`loanStatusType.*`); the BFF adds only a boolean `active` convenience flag and does not translate the codes into a consumer-facing status enum.
 * *Template browse carries only product id and name.* A client must fetch each product individually to compare terms.
