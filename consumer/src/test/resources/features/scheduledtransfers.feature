@@ -64,6 +64,23 @@ Feature: Consumer scheduled transfers
     Then both scheduled transfer confirmations return the same public id
     And Fineract holds exactly one standing instruction from my savings account
 
+  Scenario: Reusing an idempotency key for a different destination account is rejected
+    Given I own a second savings account for scheduled transfers
+    And another client's savings account is my scheduled transfer beneficiary with a transfer limit
+    When I schedule a weekly transfer to my second savings account with a tracked idempotency key
+    And I try to confirm a monthly transfer to that beneficiary with the same idempotency key
+    Then the scheduled transfer request is rejected because the idempotency key conflicts
+    And Fineract holds exactly one standing instruction from my savings account
+
+  Scenario: Reusing an idempotency key from an unlinked reservation for a different destination is rejected
+    Given I own a second savings account for scheduled transfers
+    And another client's savings account is my scheduled transfer beneficiary with a transfer limit
+    And I have an unlinked scheduled transfer reservation to my second savings account with a tracked idempotency key
+    When I try to confirm a monthly transfer to that beneficiary with the same idempotency key
+    Then the scheduled transfer request is rejected because the idempotency key conflicts
+    And Fineract holds no standing instruction from my savings account
+    And my unlinked scheduled transfer reservation to my second savings account is still intact
+
   Scenario: Initiating a scheduled transfer without a session is rejected
     When I initiate a scheduled transfer without a session
     Then the scheduled transfer request is rejected as unauthorized
