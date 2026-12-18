@@ -34,6 +34,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Function;
 import org.apache.fineract.consumer.infrastructure.fineractclient.data.FineractHeaders;
@@ -42,8 +43,12 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.CodeValuesApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.CodesApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.CurrencyApi;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.FixedDepositAccountApi;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.FixedDepositProductApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoanProductsApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoansApi;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.RecurringDepositAccountApi;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.RecurringDepositProductApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.SavingsAccountApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.SavingsAccountTransactionsApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.SavingsProductApi;
@@ -59,9 +64,19 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostClientsClientIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostClientsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostCodeValuesDataRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositAccountsAccountIdRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositAccountsRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositProductsChartSlabs;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositProductsCharts;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoanProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsAccountIdRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsChartSlabs;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsCharts;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostSavingsAccountTransactionsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostSavingsAccountsAccountIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.SavingsAccountData;
@@ -104,7 +119,10 @@ public class FineractSeeder {
     public static final String TRANSACTION_PROCESSING_STRATEGY = "mifos-standard-strategy";
     private static final String LOAN_TYPE_INDIVIDUAL = "individual";
     private static final String SAVINGS_PRODUCT_NAME_PREFIX = "CUKE-SAV-";
+    private static final String FIXED_DEPOSIT_PRODUCT_NAME_PREFIX = "CUKE-FD-";
+    private static final String RECURRING_DEPOSIT_PRODUCT_NAME_PREFIX = "CUKE-RD-";
     private static final String LOAN_PRODUCT_NAME_PREFIX = "CUKE-LOAN-";
+    private static final String ALL_CHARGE_STATUS = "all";
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
             .registerModule(new JavaTimeModule())
@@ -118,6 +136,14 @@ public class FineractSeeder {
     private static final CurrencyApi CURRENCIES = buildFeignClient(CurrencyApi.class);
     private static final SavingsProductApi SAVINGS_PRODUCTS = buildFeignClient(SavingsProductApi.class);
     private static final SavingsAccountApi SAVINGS_ACCOUNTS = buildFeignClient(SavingsAccountApi.class);
+    private static final FixedDepositProductApi FIXED_DEPOSIT_PRODUCTS =
+            buildFeignClient(FixedDepositProductApi.class);
+    private static final FixedDepositAccountApi FIXED_DEPOSIT_ACCOUNTS =
+            buildFeignClient(FixedDepositAccountApi.class);
+    private static final RecurringDepositProductApi RECURRING_DEPOSIT_PRODUCTS =
+            buildFeignClient(RecurringDepositProductApi.class);
+    private static final RecurringDepositAccountApi RECURRING_DEPOSIT_ACCOUNTS =
+            buildFeignClient(RecurringDepositAccountApi.class);
     private static final SavingsAccountTransactionsApi SAVINGS_TRANSACTIONS =
             buildFeignClient(SavingsAccountTransactionsApi.class);
     private static final LoanProductsApi LOAN_PRODUCTS = buildFeignClient(LoanProductsApi.class);
@@ -144,6 +170,8 @@ public class FineractSeeder {
     private static volatile Long cachedClosureReasonCodeValueId;
     private static volatile Long cachedSavingsProductId;
     private static volatile Long cachedSecondarySavingsProductId;
+    private static volatile Long cachedFixedDepositProductId;
+    private static volatile Long cachedRecurringDepositProductId;
     private static volatile Long cachedLoanProductId;
 
     public record SeededClient(long fineractClientId, String documentTypeName, String documentKey) {}
@@ -201,6 +229,28 @@ public class FineractSeeder {
                 .getAccountNo();
         String officeName = CLIENTS.retrieveOneClient(clientId, null).getOfficeName();
         return new SeededTransferTarget(clientId, savingsAccountId, accountNumber, officeName);
+    }
+
+    public SeededTransferTarget seedFixedDepositTarget() {
+        ensureUsdCurrency();
+        long clientId = createActiveClient(null);
+        long accountId = createActiveFixedDepositAccount(clientId);
+        String accountNumber = FIXED_DEPOSIT_ACCOUNTS
+                .retrieveOneFixedDepositAccount(accountId, false, ALL_CHARGE_STATUS)
+                .getAccountNo();
+        String officeName = CLIENTS.retrieveOneClient(clientId, null).getOfficeName();
+        return new SeededTransferTarget(clientId, accountId, accountNumber, officeName);
+    }
+
+    public SeededTransferTarget seedRecurringDepositTarget() {
+        ensureUsdCurrency();
+        long clientId = createActiveClient(null);
+        long accountId = createActiveRecurringDepositAccount(clientId);
+        String accountNumber = RECURRING_DEPOSIT_ACCOUNTS
+                .retrieveOneRecurringDepositAccount(accountId, false, ALL_CHARGE_STATUS)
+                .getAccountNo();
+        String officeName = CLIENTS.retrieveOneClient(clientId, null).getOfficeName();
+        return new SeededTransferTarget(clientId, accountId, accountNumber, officeName);
     }
 
     /**
@@ -331,6 +381,65 @@ public class FineractSeeder {
         return savingsId;
     }
 
+    private long createActiveFixedDepositAccount(long clientId) {
+        long productId = fixedDepositProductId();
+        PostFixedDepositAccountsRequest submit = new PostFixedDepositAccountsRequest()
+                .clientId(clientId)
+                .productId(productId)
+                .submittedOnDate(FIXED_DATE)
+                .depositAmount(new BigDecimal("1000"))
+                .depositPeriod(6)
+                .depositPeriodFrequencyId(2L)
+                .locale(LOCALE)
+                .dateFormat(DATE_FORMAT);
+        long accountId = FIXED_DEPOSIT_ACCOUNTS.createFixedDepositAccount(submit).getSavingsId();
+        FIXED_DEPOSIT_ACCOUNTS.handleCommandsFixedDepositAccount(accountId,
+                new PostFixedDepositAccountsAccountIdRequest()
+                        .approvedOnDate(FIXED_DATE)
+                        .locale(LOCALE)
+                        .dateFormat(DATE_FORMAT),
+                APPROVE_COMMAND);
+        FIXED_DEPOSIT_ACCOUNTS.handleCommandsFixedDepositAccount(accountId,
+                new PostFixedDepositAccountsAccountIdRequest()
+                        .activatedOnDate(FIXED_DATE)
+                        .locale(LOCALE)
+                        .dateFormat(DATE_FORMAT),
+                ACTIVATE_COMMAND);
+        return accountId;
+    }
+
+    private long createActiveRecurringDepositAccount(long clientId) {
+        long productId = recurringDepositProductId();
+        PostRecurringDepositAccountsRequest submit = new PostRecurringDepositAccountsRequest()
+                .clientId(clientId)
+                .productId(productId)
+                .submittedOnDate(FIXED_DATE)
+                .depositAmount(new BigDecimal("500"))
+                .depositPeriod(6)
+                .depositPeriodFrequencyId(2)
+                .mandatoryRecommendedDepositAmount(new BigDecimal("100"))
+                .recurringFrequency(1)
+                .recurringFrequencyType(2)
+                .expectedFirstDepositOnDate(FIXED_DATE)
+                .isCalendarInherited(false)
+                .locale(LOCALE)
+                .dateFormat(DATE_FORMAT);
+        long accountId = RECURRING_DEPOSIT_ACCOUNTS.submitApplicationRecurringDepositAccount(submit).getSavingsId();
+        RECURRING_DEPOSIT_ACCOUNTS.handleCommandsRecurringDepositAccount(accountId,
+                new PostRecurringDepositAccountsAccountIdRequest()
+                        .approvedOnDate(FIXED_DATE)
+                        .locale(LOCALE)
+                        .dateFormat(DATE_FORMAT),
+                APPROVE_COMMAND);
+        RECURRING_DEPOSIT_ACCOUNTS.handleCommandsRecurringDepositAccount(accountId,
+                new PostRecurringDepositAccountsAccountIdRequest()
+                        .activatedOnDate(FIXED_DATE)
+                        .locale(LOCALE)
+                        .dateFormat(DATE_FORMAT),
+                ACTIVATE_COMMAND);
+        return accountId;
+    }
+
     private long createDisbursedLoanAccount(long clientId) {
         long productId = loanProductId();
         PostLoansRequest submit = new PostLoansRequest()
@@ -426,6 +535,101 @@ public class FineractSeeder {
 
     public SavingsAccountData getSavingsAccount(long savingsId) {
         return SAVINGS_ACCOUNTS.retrieveSavingsAccount(savingsId, null, null, null);
+    }
+
+    public long fixedDepositProductId() {
+        Long cached = cachedFixedDepositProductId;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (FineractSeeder.class) {
+            if (cachedFixedDepositProductId != null) {
+                return cachedFixedDepositProductId;
+            }
+            String suffix = UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
+            PostFixedDepositProductsRequest body = new PostFixedDepositProductsRequest()
+                    .name(FIXED_DEPOSIT_PRODUCT_NAME_PREFIX + suffix)
+                    .shortName(suffix)
+                    .description("Cucumber fixed deposit product")
+                    .currencyCode(USD)
+                    .digitsAfterDecimal(2)
+                    .inMultiplesOf(0)
+                    .interestCompoundingPeriodType(4)
+                    .interestPostingPeriodType(4)
+                    .interestCalculationType(1)
+                    .interestCalculationDaysInYearType(365)
+                    .accountingRule(1)
+                    .depositAmount(new BigDecimal("1000"))
+                    .minDepositTerm(1)
+                    .minDepositTermTypeId(2)
+                    .maxDepositTerm(12)
+                    .maxDepositTermTypeId(2)
+                    .preClosurePenalApplicable(false)
+                    .locale(LOCALE)
+                    .addChartsItem(new PostFixedDepositProductsCharts()
+                            .fromDate(FIXED_DATE)
+                            .dateFormat(DATE_FORMAT)
+                            .locale(LOCALE)
+                            .addChartSlabsItem(new PostFixedDepositProductsChartSlabs()
+                                    .description("Base slab")
+                                    .periodType(2)
+                                    .fromPeriod(1)
+                                    .toPeriod(12)
+                                    .annualInterestRate(BigDecimal.valueOf(5.0))));
+            long productId = FIXED_DEPOSIT_PRODUCTS.createFixedDepositProduct(body).getResourceId();
+            cachedFixedDepositProductId = productId;
+            return productId;
+        }
+    }
+
+    public long recurringDepositProductId() {
+        Long cached = cachedRecurringDepositProductId;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (FineractSeeder.class) {
+            if (cachedRecurringDepositProductId != null) {
+                return cachedRecurringDepositProductId;
+            }
+            String suffix = UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
+            PostRecurringDepositProductsRequest body = new PostRecurringDepositProductsRequest()
+                    .name(RECURRING_DEPOSIT_PRODUCT_NAME_PREFIX + suffix)
+                    .shortName(suffix)
+                    .description("Cucumber recurring deposit product")
+                    .currencyCode(USD)
+                    .digitsAfterDecimal(2)
+                    .inMultiplesOf(0)
+                    .interestCompoundingPeriodType(4)
+                    .interestPostingPeriodType(4)
+                    .interestCalculationType(1)
+                    .interestCalculationDaysInYearType(365)
+                    .accountingRule(1)
+                    .minDepositTerm(1)
+                    .minDepositTermTypeId(2)
+                    .maxDepositTerm(12)
+                    .maxDepositTermTypeId(2)
+                    .minDepositAmount(new BigDecimal("100"))
+                    .depositAmount(new BigDecimal("500"))
+                    .maxDepositAmount(new BigDecimal("10000"))
+                    .preClosurePenalApplicable(false)
+                    .isMandatoryDeposit(true)
+                    .recurringFrequency(1)
+                    .recurringFrequencyType(2)
+                    .locale(LOCALE)
+                    .addChartsItem(new PostRecurringDepositProductsCharts()
+                            .fromDate(FIXED_DATE)
+                            .dateFormat(DATE_FORMAT)
+                            .locale(LOCALE)
+                            .addChartSlabsItem(new PostRecurringDepositProductsChartSlabs()
+                                    .description("Base slab")
+                                    .periodType(2)
+                                    .fromPeriod(1)
+                                    .toPeriod(12)
+                                    .annualInterestRate(BigDecimal.valueOf(5.0))));
+            long productId = RECURRING_DEPOSIT_PRODUCTS.createRecurringDepositProduct(body).getResourceId();
+            cachedRecurringDepositProductId = productId;
+            return productId;
+        }
     }
 
     public long loanProductId() {

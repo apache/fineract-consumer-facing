@@ -466,7 +466,9 @@ def fineractApiTags = [
 	'Savings Account', 'Savings Account Transactions', 'Savings Charges', 'Savings Product', 'Search API',
 	'Standing Instructions', 'Standing Instructions History',
 	// Cucumber seeder only
-	'Business Date Management', 'Code Values', 'Codes', 'Currency', 'Global Configuration', 'SCHEDULER JOB'
+	'Business Date Management', 'Code Values', 'Codes', 'Currency',
+	'Fixed Deposit Account', 'Fixed Deposit Product', 'Global Configuration',
+	'Recurring Deposit Account', 'Recurring Deposit Product', 'SCHEDULER JOB'
 ] as Set
 // Untagged operations are generated into DefaultApi; keep only the ones called.
 def fineractUntaggedOperationIds = ['retrieveImage'] as Set
