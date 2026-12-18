@@ -34,6 +34,7 @@ import {
   IonCard,
   IonCardContent,
   IonCardHeader,
+  IonCardSubtitle,
   IonCardTitle,
   IonIcon,
   IonProgressBar,
@@ -41,17 +42,40 @@ import {
 } from '@ionic/angular/standalone';
 import { addIcons } from 'ionicons';
 import { arrowBack, closeCircle } from 'ionicons/icons';
-import { OVERLAY, TranslatePipe } from '../../core/adapters';
+import { OVERLAY, ScheduledTransferRunsFilter, TranslatePipe } from '../../core/adapters';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { OtpComponent } from '../../shared/otp/otp.component';
 import { PageHeaderComponent } from '../../shared/ui/page-header.component';
 import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
+import { addDays, isoToday, subtractMonths } from '../../shared/utils/date';
 import { BeneficiariesStore } from '../beneficiaries/beneficiaries.store';
 import { SavingsStore } from '../savings/savings.store';
 import { accountLabels, labelFor } from './account-labels';
 import { ScheduledTransfersStore } from './scheduled-transfers.store';
 
 const RUNS_PAGE_SIZE = 10;
+const RUN_WINDOW_MONTHS = 12;
+
+interface RunsWindow {
+  readonly fromDate: string;
+  readonly toDate: string | undefined;
+  readonly isDefault: boolean;
+}
+
+function runsWindowForStep(anchorIso: string, step: number): RunsWindow {
+  // Default window: open at the end, so the BFF applies Fineract's own current date.
+  let toDate: string | undefined;
+  let fromDate = subtractMonths(anchorIso, RUN_WINDOW_MONTHS);
+  for (let index = 0; index < step; index++) {
+    toDate = addDays(fromDate, -1);
+    fromDate = subtractMonths(toDate, RUN_WINDOW_MONTHS);
+  }
+  return {
+    fromDate,
+    toDate,
+    isDefault: step === 0,
+  };
+}
 
 @Component({
   selector: 'app-scheduled-transfer-detail',
@@ -62,6 +86,7 @@ const RUNS_PAGE_SIZE = 10;
     IonCard,
     IonCardContent,
     IonCardHeader,
+    IonCardSubtitle,
     IonCardTitle,
     IonIcon,
     IonProgressBar,
@@ -131,6 +156,23 @@ const RUNS_PAGE_SIZE = 10;
     <ion-card>
       <ion-card-header>
         <ion-card-title>{{ 'scheduledTransfers.runs.title' | appTranslate }}</ion-card-title>
+        <ion-card-subtitle>
+          @if (runsWindow().isDefault) {
+            {{
+              'scheduledTransfers.runs.windowDefault'
+                | appTranslate: { from: (runsWindowFrom() | date: 'mediumDate') ?? '' }
+            }}
+          } @else {
+            {{
+              'scheduledTransfers.runs.windowRange'
+                | appTranslate
+                  : {
+                      from: (runsWindowFrom() | date: 'mediumDate') ?? '',
+                      to: (runsWindowTo() | date: 'mediumDate') ?? '',
+                    }
+            }}
+          }
+        </ion-card-subtitle>
       </ion-card-header>
       @if (store.runsLoading()) {
         <ion-progress-bar type="indeterminate" />
@@ -194,6 +236,27 @@ const RUNS_PAGE_SIZE = 10;
             {{ 'common.action.next' | appTranslate }}
           </ion-button>
         </div>
+
+        <div class="window-actions">
+          @if (windowStep() > 0) {
+            <ion-button
+              size="small"
+              fill="outline"
+              [disabled]="store.runsLoading()"
+              (click)="showNewerRuns()"
+            >
+              {{ 'scheduledTransfers.runs.showNewerCta' | appTranslate }}
+            </ion-button>
+          }
+          <ion-button
+            size="small"
+            fill="outline"
+            [disabled]="store.runsLoading()"
+            (click)="showOlderRuns()"
+          >
+            {{ 'scheduledTransfers.runs.showOlderCta' | appTranslate }}
+          </ion-button>
+        </div>
       </ion-card-content>
     </ion-card>
   `,
@@ -220,6 +283,13 @@ const RUNS_PAGE_SIZE = 10;
     dd {
       margin: 0;
     }
+    .window-actions {
+      display: flex;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.5rem;
+    }
   `,
 })
 export class ScheduledTransferDetailComponent {
@@ -236,6 +306,18 @@ export class ScheduledTransferDetailComponent {
   protected readonly step = signal<'view' | 'otp'>('view');
   protected readonly loading = signal(false);
   protected readonly runColumns = ['date', 'status', 'amount'];
+
+  private readonly anchorDate = isoToday();
+  protected readonly windowStep = signal(0);
+  protected readonly runsWindow = computed(() =>
+    runsWindowForStep(this.anchorDate, this.windowStep()),
+  );
+  protected readonly runsWindowFrom = computed(() => this.runsWindow().fromDate);
+  protected readonly runsWindowTo = computed(() => this.runsWindow().toDate);
+  private readonly runsFilter = computed<ScheduledTransferRunsFilter>(() => {
+    const { fromDate, toDate } = this.runsWindow();
+    return toDate ? { fromDate, toDate } : { fromDate };
+  });
 
   /** The transfer when it is still active. Ended or cancelled ones keep only their run history. */
   protected readonly transfer = computed(() =>
@@ -283,7 +365,20 @@ export class ScheduledTransferDetailComponent {
     if (page < 0) {
       return;
     }
-    this.store.loadRuns(this.publicId, page, RUNS_PAGE_SIZE);
+    this.store.loadRuns(this.publicId, page, RUNS_PAGE_SIZE, this.runsFilter());
+  }
+
+  protected showOlderRuns(): void {
+    this.windowStep.update((step) => step + 1);
+    this.loadRuns(0);
+  }
+
+  protected showNewerRuns(): void {
+    if (this.windowStep() === 0) {
+      return;
+    }
+    this.windowStep.update((step) => step - 1);
+    this.loadRuns(0);
   }
 
   protected cancel(): void {
