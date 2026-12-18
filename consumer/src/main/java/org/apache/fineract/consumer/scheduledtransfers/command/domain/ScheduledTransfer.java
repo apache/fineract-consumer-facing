@@ -26,6 +26,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -94,6 +95,11 @@ public class ScheduledTransfer {
 
     public boolean isLinked() {
         return fineractStandingInstructionId != null;
+    }
+
+    public boolean matchesAccounts(Long fromAccountId, Long toAccountId) {
+        return Objects.equals(fineractFromAccountId, fromAccountId)
+                && Objects.equals(fineractToAccountId, toAccountId);
     }
 
     public void link(Long standingInstructionId) {

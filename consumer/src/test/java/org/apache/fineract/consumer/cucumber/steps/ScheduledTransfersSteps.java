@@ -84,10 +84,12 @@ import org.apache.fineract.consumer.cucumber.helpers.FineractSeeder;
 import org.apache.fineract.consumer.cucumber.helpers.LoginHelper;
 import org.apache.fineract.consumer.cucumber.helpers.RegistrationHelper;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetPageItemsStandingInstructionSwagger;
+import org.apache.fineract.consumer.infrastructure.idempotency.service.IdempotencyKeyDeriver;
 import org.apache.fineract.consumer.scheduledtransfers.command.data.ScheduledTransferConstants;
 import org.apache.fineract.consumer.scheduledtransfers.command.data.ScheduledTransferFrequency;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferAccessDeniedException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferBeneficiaryLimitExceededException;
+import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferIdempotencyKeyConflictException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferNotFoundException;
 import org.apache.fineract.consumer.scheduledtransfers.query.data.ScheduledTransferRunStatus;
@@ -150,9 +152,19 @@ public class ScheduledTransfersSteps {
             WHERE user_id = (SELECT id FROM users WHERE email = ?)
               AND fineract_standing_instruction_id IS NULL AND claimed_until > now()
             """;
+    private static final String FIND_USER_PUBLIC_ID_SQL = """
+            SELECT public_id FROM users WHERE email = ?
+            """;
     private static final String COUNT_SCHEDULED_TRANSFERS_TO_SQL = """
             SELECT count(*), count(fineract_standing_instruction_id) FROM scheduled_transfers
             WHERE user_id = (SELECT id FROM users WHERE email = ?) AND fineract_to_account_id = ?
+            """;
+    private static final String COUNT_UNLINKED_UNCLAIMED_TO_SQL = """
+            SELECT count(*) FROM scheduled_transfers
+            WHERE user_id = (SELECT id FROM users WHERE email = ?)
+              AND fineract_to_account_id = ?
+              AND fineract_standing_instruction_id IS NULL
+              AND claimed_until IS NULL
             """;
 
     private final RegistrationHelper registrationHelper = new RegistrationHelper();
@@ -187,6 +199,7 @@ public class ScheduledTransfersSteps {
     private final List<RaceRound> raceRounds = new ArrayList<>();
     private UUID otherCustomersTransferId;
     private UUID unownedSourceTransferId;
+    private String trackedIdempotencyKey;
     private FeignException lastError;
 
     @Given("a logged-in customer setting up scheduled transfers")
@@ -451,6 +464,43 @@ public class ScheduledTransfersSteps {
         result = schedule(secondSavingsId, TRANSFER_AMOUNT, ScheduledTransferFrequency.WEEKLY, null, idempotencyKey);
         secondResult =
                 schedule(secondSavingsId, TRANSFER_AMOUNT, ScheduledTransferFrequency.WEEKLY, null, idempotencyKey);
+    }
+
+    @When("I schedule a weekly transfer to my second savings account with a tracked idempotency key")
+    public void scheduleWeeklyWithTrackedIdempotencyKey() {
+        trackedIdempotencyKey = UUID.randomUUID().toString();
+        result = schedule(secondSavingsId, TRANSFER_AMOUNT, ScheduledTransferFrequency.WEEKLY, null,
+                trackedIdempotencyKey);
+    }
+
+    /**
+     * Inserts an unlinked, unclaimed reservation row directly to simulate a prior confirm whose Fineract outcome was
+     * unknown and whose claim was released.
+     */
+    @Given("I have an unlinked scheduled transfer reservation to my second savings account with a tracked idempotency key")
+    public void unlinkedReservationToSecondSavingsWithTrackedKey() {
+        trackedIdempotencyKey = UUID.randomUUID().toString();
+        UUID userPublicId = findUserPublicId();
+        String derivedKey = IdempotencyKeyDeriver.derive(userPublicId, trackedIdempotencyKey).getValue();
+        try (Connection connection = DriverManager.getConnection(JDBC_URL, JDBC_USER, JDBC_PASSWORD);
+             PreparedStatement statement = connection.prepareStatement(INSERT_SCHEDULED_TRANSFER_SQL)) {
+            statement.setObject(1, UUID.randomUUID());
+            statement.setString(2, derivedKey);
+            statement.setLong(3, user.savingsAccountId());
+            statement.setLong(4, secondSavingsId);
+            statement.setString(5, user.email());
+            assertThat(statement.executeUpdate()).isEqualTo(1);
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Failed to insert an unlinked scheduled_transfers row at " + JDBC_URL
+                            + "; is the Docker Compose stack up?", e);
+        }
+    }
+
+    @When("I try to confirm a monthly transfer to that beneficiary with the same idempotency key")
+    public void tryToConfirmMonthlyToBeneficiaryWithSameKey() {
+        lastError = captureError(() -> schedule(beneficiaryTarget.savingsAccountId(), TRANSFER_AMOUNT,
+                ScheduledTransferFrequency.MONTHLY, null, trackedIdempotencyKey));
     }
 
     @When("I cancel the scheduled transfer")
@@ -876,6 +926,29 @@ public class ScheduledTransfersSteps {
         assertError(BAD_REQUEST, ScheduledTransferInvalidException.CODE);
     }
 
+    @Then("the scheduled transfer request is rejected because the idempotency key conflicts")
+    public void rejectedIdempotencyKeyConflict() {
+        assertError(CONFLICT, ScheduledTransferIdempotencyKeyConflictException.CODE);
+    }
+
+    @Then("my unlinked scheduled transfer reservation to my second savings account is still intact")
+    public void unlinkedReservationToSecondSavingsStillIntact() {
+        assertThat(countScheduledTransfers(COUNT_SCHEDULED_TRANSFERS_SQL)).isEqualTo(1);
+        try (Connection connection = DriverManager.getConnection(JDBC_URL, JDBC_USER, JDBC_PASSWORD);
+             PreparedStatement statement = connection.prepareStatement(COUNT_UNLINKED_UNCLAIMED_TO_SQL)) {
+            statement.setString(1, user.email());
+            statement.setLong(2, secondSavingsId);
+            try (ResultSet count = statement.executeQuery()) {
+                assertThat(count.next()).isTrue();
+                assertThat(count.getLong(1)).isEqualTo(1);
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Failed to verify unlinked scheduled_transfers row at " + JDBC_URL
+                            + "; is the Docker Compose stack up?", e);
+        }
+    }
+
     @Then("the scheduled transfer request is rejected as unauthorized")
     public void rejectedUnauthorized() {
         assertThat(lastError).isNotNull();
@@ -1086,6 +1159,20 @@ public class ScheduledTransfersSteps {
     private <T extends ApiClient.Api> T onSecondBff(Class<T> apiType) {
         return ConsumerApiClientFactory.authenticated(apiType, accessToken, DEVICE_FINGERPRINT,
                 ConsumerApiClientFactory.SECOND_BFF_BASE_URL);
+    }
+
+    private UUID findUserPublicId() {
+        try (Connection connection = DriverManager.getConnection(JDBC_URL, JDBC_USER, JDBC_PASSWORD);
+             PreparedStatement statement = connection.prepareStatement(FIND_USER_PUBLIC_ID_SQL)) {
+            statement.setString(1, user.email());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertThat(resultSet.next()).isTrue();
+                return resultSet.getObject(1, UUID.class);
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Failed to look up user public_id at " + JDBC_URL + "; is the Docker Compose stack up?", e);
+        }
     }
 
     private long countScheduledTransfers(String sql) {
