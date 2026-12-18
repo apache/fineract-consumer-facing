@@ -76,6 +76,7 @@ public class PasswordSteps {
     private RegistrationHelper.BoundUser user;
     private String accessToken;
     private String refreshCookie;
+    private String rotatedRefreshCookie;
     private String newAccessToken;
     private String newRefreshCookie;
     private UserCommandControllerApi commandApi;
@@ -143,11 +144,32 @@ public class PasswordSteps {
         }
     }
 
+    @When("I refresh my session before resetting my password")
+    public void refreshSessionBeforeReset() {
+        rotatedRefreshCookie = refreshCookie;
+        try (Response response = authClient.refresh(refreshCookie, DEVICE_FINGERPRINT)) {
+            assertThat(response.status()).isEqualTo(OK);
+            accessToken = extractCookie(response.headers(), ACCESS_COOKIE_PREFIX);
+            refreshCookie = extractCookie(response.headers(), REFRESH_COOKIE_PREFIX);
+        }
+        assertThat(refreshCookie).isNotBlank().isNotEqualTo(rotatedRefreshCookie);
+    }
+
     @Then("my old refresh cookie is rejected")
     public void oldRefreshCookieRejected() {
         try {
             authClient.refresh(refreshCookie, DEVICE_FINGERPRINT);
             throw new AssertionError("Expected the old refresh cookie to be rejected, but it was accepted");
+        } catch (FeignException e) {
+            assertThat(e.status()).isEqualTo(UNAUTHORIZED);
+        }
+    }
+
+    @Then("my rotated refresh cookie is rejected")
+    public void rotatedRefreshCookieRejected() {
+        try {
+            authClient.refresh(rotatedRefreshCookie, DEVICE_FINGERPRINT);
+            throw new AssertionError("Expected the rotated refresh cookie to be rejected, but it was accepted");
         } catch (FeignException e) {
             assertThat(e.status()).isEqualTo(UNAUTHORIZED);
         }

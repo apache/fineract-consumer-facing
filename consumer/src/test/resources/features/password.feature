@@ -41,6 +41,14 @@ Feature: Logged-in password change
     And my old refresh cookie is rejected
     And I can log in with my new password
 
+  Scenario: Resetting a forgotten password rejects a rotated refresh cookie within the grace window
+    When I refresh my session before resetting my password
+    And I request a password reset for my email
+    And I retrieve the password reset OTP from Mailpit
+    And I reset my password with the OTP and a new password
+    Then my old refresh cookie is rejected
+    And my rotated refresh cookie is rejected
+
   Scenario: A revoked access cookie left over after a password reset does not block logging in
     When I request a password reset for my email
     And I retrieve the password reset OTP from Mailpit

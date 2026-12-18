@@ -206,6 +206,21 @@ public class LoginSteps {
         refresh(previousRefreshCookie, DEVICE_FINGERPRINT);
     }
 
+    @When("I log out of my session")
+    public void logOutOfSession() {
+        authClient.logout(accessToken, currentRefreshCookie, DEVICE_FINGERPRINT);
+    }
+
+    @When("I attempt to refresh using the previous refresh cookie")
+    public void attemptRefreshWithPreviousCookie() {
+        try {
+            authClient.refresh(previousRefreshCookie, DEVICE_FINGERPRINT);
+            fail(EXPECTED_REFRESH_REJECTED);
+        } catch (FeignException e) {
+            lastResponse = toAuthResponse(e);
+        }
+    }
+
     @When("I refresh using the previous refresh cookie from a different device")
     public void refreshWithPreviousCookieFromDifferentDevice() {
         try {
