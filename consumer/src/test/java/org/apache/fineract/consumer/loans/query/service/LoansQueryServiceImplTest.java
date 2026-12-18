@@ -22,7 +22,6 @@ package org.apache.fineract.consumer.loans.query.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -60,7 +59,6 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansLoanIdResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansLoanIdStatus;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansLoanIdSummary;
-import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansLoanIdTransactionsResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansLoanIdTransactionsTransactionIdResponse;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansProductsInterestCalculationPeriodType;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.GetLoansType;
@@ -187,16 +185,11 @@ class LoansQueryServiceImplTest {
     }
 
     @Test
-    void listTransactionsMapsPageContentAndPassesFineractTotalsThrough() {
+    void listTransactionsMapsPageContentAndComputesTotalsBffSide() {
         Jwt jwt = jwt();
-        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
-                .content(List.of(
-                        new GetLoansLoanIdTransactionsTransactionIdResponse().id(1L).amount(BigDecimal.valueOf(100.0)),
-                        new GetLoansLoanIdTransactionsTransactionIdResponse().id(2L).amount(BigDecimal.valueOf(50.0))))
-                .totalElements(42L)
-                .totalPages(3);
-        when(fineractClient.getTransactionsPage(LOAN_ID, PAGE, SIZE, "date,desc"))
-                .thenReturn(response);
+        when(fineractClient.getAllTransactions(LOAN_ID, "date,desc")).thenReturn(List.of(
+                new GetLoansLoanIdTransactionsTransactionIdResponse().id(1L).amount(BigDecimal.valueOf(100.0)),
+                new GetLoansLoanIdTransactionsTransactionIdResponse().id(2L).amount(BigDecimal.valueOf(50.0))));
 
         LoanTransactionListQuery query = LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)
@@ -211,16 +204,15 @@ class LoansQueryServiceImplTest {
         assertThat(result.getContent().get(1).getId()).isEqualTo(2L);
         assertThat(result.getPage()).isEqualTo(PAGE);
         assertThat(result.getSize()).isEqualTo(SIZE);
-        assertThat(result.getTotalElements()).isEqualTo(42L);
-        assertThat(result.getTotalPages()).isEqualTo(3);
+        assertThat(result.getTotalElements()).isEqualTo(2L);
+        assertThat(result.getTotalPages()).isEqualTo(1);
         verify(accessPolicyEvaluator).authorize(eq(jwt), eq(ConsumerAction.LOANS_VIEW), eq(LOAN_ID), any());
     }
 
     @Test
     void listTransactionsEmptyEnvelopeWhenNoContent() {
         Jwt jwt = jwt();
-        when(fineractClient.getTransactionsPage(LOAN_ID, PAGE, SIZE, null))
-                .thenReturn(new GetLoansLoanIdTransactionsResponse());
+        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(List.of());
 
         LoanTransactionListQuery query = LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)
@@ -306,19 +298,15 @@ class LoansQueryServiceImplTest {
     }
 
     @Test
-    void listTransactionsMarksReversedTransactions() {
+    void listTransactionsKeepsOnlyTheReversalsStaffMade() {
         Jwt jwt = jwt();
-        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
-                .content(List.of(
-                        transactionOn(1L, LocalDate.of(2026, 1, 1)).manuallyReversed(false),
-                        transactionOn(2L, LocalDate.of(2026, 1, 5))
-                                .manuallyReversed(true).reversedOnDate(LocalDate.of(2026, 1, 6)),
-                        transactionOn(3L, LocalDate.of(2026, 1, 10))
-                                .manuallyReversed(false).reversedOnDate(LocalDate.of(2026, 1, 11)),
-                        transactionOn(4L, LocalDate.of(2026, 1, 10)).manuallyReversed(true)))
-                .totalElements(4L)
-                .totalPages(1);
-        when(fineractClient.getTransactionsPage(LOAN_ID, PAGE, SIZE, null)).thenReturn(response);
+        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(List.of(
+                transactionOn(1L, LocalDate.of(2026, 1, 1)).manuallyReversed(false),
+                transactionOn(2L, LocalDate.of(2026, 1, 5))
+                        .manuallyReversed(true).reversedOnDate(LocalDate.of(2026, 1, 6)),
+                transactionOn(3L, LocalDate.of(2026, 1, 10))
+                        .manuallyReversed(false).reversedOnDate(LocalDate.of(2026, 1, 11)),
+                transactionOn(4L, LocalDate.of(2026, 1, 10)).manuallyReversed(true)));
 
         LoanTransactionQueryResponse result = service.listTransactions(jwt, LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)
@@ -326,8 +314,49 @@ class LoansQueryServiceImplTest {
                 .size(SIZE)
                 .build());
 
+        // Transaction 3 is the old copy of one that Fineract booked again by itself: it is left out, and the totals
+        // do not count it. Staff reversals (2 and 4) stay, marked as reversed.
+        assertThat(result.getContent()).extracting(LoanTransactionQueryData::getId).containsExactly(1L, 2L, 4L);
         assertThat(result.getContent()).extracting(LoanTransactionQueryData::isReversed)
-                .containsExactly(false, true, true, true);
+                .containsExactly(false, true, true);
+        assertThat(result.getTotalElements()).isEqualTo(3L);
+        assertThat(result.getTotalPages()).isEqualTo(1);
+    }
+
+    @Test
+    void listTransactionsPagesOverTheRowsThatAreLeftAfterTheCopiesAreDropped() {
+        Jwt jwt = jwt();
+        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(List.of(
+                transactionOn(1L, LocalDate.of(2026, 1, 1)),
+                transactionOn(2L, LocalDate.of(2026, 1, 2)).reversedOnDate(LocalDate.of(2026, 1, 3)),
+                transactionOn(3L, LocalDate.of(2026, 1, 3)),
+                transactionOn(4L, LocalDate.of(2026, 1, 4)).reversedOnDate(LocalDate.of(2026, 1, 5)),
+                transactionOn(5L, LocalDate.of(2026, 1, 5))));
+
+        LoanTransactionQueryResponse secondPage = service.listTransactions(jwt, LoanTransactionListQuery.builder()
+                .loanId(LOAN_ID)
+                .page(1)
+                .size(2)
+                .build());
+
+        assertThat(secondPage.getContent()).extracting(LoanTransactionQueryData::getId).containsExactly(5L);
+        assertThat(secondPage.getTotalElements()).isEqualTo(3L);
+        assertThat(secondPage.getTotalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void listTransactionsKeepsATransactionWithoutDateWhenNoDateFilterIsSet() {
+        Jwt jwt = jwt();
+        when(fineractClient.getAllTransactions(LOAN_ID, null))
+                .thenReturn(List.of(new GetLoansLoanIdTransactionsTransactionIdResponse().id(1L)));
+
+        LoanTransactionQueryResponse result = service.listTransactions(jwt, LoanTransactionListQuery.builder()
+                .loanId(LOAN_ID)
+                .page(PAGE)
+                .size(SIZE)
+                .build());
+
+        assertThat(result.getContent()).extracting(LoanTransactionQueryData::getId).containsExactly(1L);
     }
 
     @Test
@@ -346,7 +375,6 @@ class LoansQueryServiceImplTest {
                 .isInstanceOf(LoanQueryAccessDeniedException.class)
                 .hasFieldOrPropertyWithValue("code", LoanQueryAccessDeniedException.CODE);
 
-        verify(fineractClient, never()).getTransactionsPage(any(), anyInt(), anyInt(), any());
         verify(fineractClient, never()).getAllTransactions(any(), any());
     }
 
