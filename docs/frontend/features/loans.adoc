@@ -51,7 +51,7 @@ Field-level validation failures surface as one translated toast per attempt (fir
 
 *Repay with step-up OTP.* Repayment is deliberately not a loans command: the screen drives the transfers pipeline with the loan as the destination (`toAccountType` of `LOAN`). A `step` signal walks through the `form`, `otp`, and `done` steps in order. The form offers the user's savings accounts as the funding source (loaded from `SavingsStore`) and an amount, checked client-side to be at least 0.01 and no more than the loan's total outstanding. A loan that is not active bounces straight back to the detail page with an error toast. Initiating the transfer returns a challenge: the BFF emails an OTP and the shared `OtpComponent` shows the masked destination. Confirming sends the challenge's `stepUpToken`, the typed OTP, the original transfer fields, and an idempotency key (same lazy-create/clear-on-change pattern as the application). The done screen shows the transfer reference and amount, and the loan and its transactions are reloaded so the new balance is visible on return.
 
-*Transaction drill-down.* As in savings: a single-transaction card with type, amount, and outstanding loan balance, plus a back link.
+*Transaction drill-down.* As in savings: a single-transaction card with type, amount, and outstanding loan balance, plus a back link. Reversed transactions are marked as in savings, in the list and on the card.
 
 == BFF endpoints used
 
@@ -106,4 +106,4 @@ The server side is documented in `docs/consumer/features/loans.adoc`; the repaym
 == Test coverage
 
 * Vitest: `frontend/src/app/features/loans/loans.store.spec.ts` covers `LoansStore` against a mocked HTTP layer (list sorting, obligees, the transaction filter and page envelope, schedule preview, and the draft lifecycle); `loan-apply.component.spec.ts` covers the application form's submit and modify guards; `loan-repay.component.spec.ts` covers the repayment form guards, the live outstanding-balance ceiling, and the non-active-loan bounce.
-* Playwright: `frontend/playwright/tests/loans.spec.ts` covers the guarded-route redirect, the repay button hidden on inactive loans, the repay OTP step-up happy path, and the wrong-OTP error toast.
+* Playwright: `frontend/playwright/tests/loans.spec.ts` covers the guarded-route redirect, the repay button hidden on inactive loans, the mark on a reversed transaction, the repay OTP step-up happy path, and the wrong-OTP error toast.

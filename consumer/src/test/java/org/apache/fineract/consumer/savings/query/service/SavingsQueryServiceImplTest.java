@@ -223,6 +223,37 @@ class SavingsQueryServiceImplTest {
 
         assertThat(result.getId()).isEqualTo(TRANSACTION_ID);
         assertThat(result.getCurrency()).isEqualTo(CURRENCY_CODE);
+        assertThat(result.isReversed()).isFalse();
+    }
+
+    @Test
+    void getTransactionMarksReversedTransaction() {
+        Jwt jwt = jwt();
+        when(savingsFineractClient.getTransaction(SAVINGS_ID, TRANSACTION_ID))
+                .thenReturn(new SavingsAccountTransactionData().id(TRANSACTION_ID).reversed(true));
+
+        assertThat(service.getTransaction(jwt, SAVINGS_ID, TRANSACTION_ID).isReversed()).isTrue();
+    }
+
+    @Test
+    void searchTransactionsMarksReversedTransactions() {
+        Jwt jwt = jwt();
+        when(savingsFineractClient.searchTransactions(SAVINGS_ID, null, null, 0, SIZE, null, null))
+                .thenReturn(new SavingsAccountTransactionsSearchResponse()
+                        .content(List.of(
+                                new GetSavingsAccountTransactionsPageItem().id(1L).reversed(true),
+                                new GetSavingsAccountTransactionsPageItem().id(2L).reversed(false),
+                                new GetSavingsAccountTransactionsPageItem().id(3L)))
+                        .total(3L));
+
+        SavingsTransactionQueryResponse result = service.searchTransactions(jwt, SavingsTransactionSearchQuery.builder()
+                .savingsId(SAVINGS_ID)
+                .page(PAGE)
+                .size(SIZE)
+                .build());
+
+        assertThat(result.getContent()).extracting(SavingsTransactionQueryData::isReversed)
+                .containsExactly(true, false, false);
     }
 
     @Test

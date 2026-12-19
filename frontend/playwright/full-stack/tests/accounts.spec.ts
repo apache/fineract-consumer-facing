@@ -63,6 +63,20 @@ test.describe('accounts', () => {
     await expect(page).toHaveURL(new RegExp(`/savings/${signedIn.savings.id}$`));
   });
 
+  test('an undone deposit is marked as reversed', async ({ page, fineract, signedIn }) => {
+    const { id } = signedIn.savings;
+    await fineract.undoDeposit(id, await fineract.deposit(id, 750));
+
+    await page.goto(`/savings/${id}`);
+    const undone = page.locator('tr.clickable', { hasText: '$750.00' });
+    await expect(undone).toContainText('Reversed');
+    await expect(page.locator('tr.clickable', { hasText: 'Reversed' })).toHaveCount(1);
+
+    await undone.click();
+    await expect(page).toHaveURL(new RegExp(`/savings/${id}/transactions/\\d+$`));
+    await expect(page.getByText('Reversed')).toBeVisible();
+  });
+
   test('a loan shows what was disbursed and what is outstanding', async ({ page, signedIn }) => {
     await page.goto('/loans');
     await page.locator('tr.clickable', { hasText: signedIn.loan.accountNo }).click();

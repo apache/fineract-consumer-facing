@@ -33,6 +33,8 @@ All routes are children of `/savings`, inside the authenticated shell.
 
 *Transaction filter and pagination.* The transaction section has a filter bar with a from date, a to date, and a page size (default 20). Ionic has no date-range picker, so the range is two separate `ion-datetime` pickers opened from buttons. While no value is chosen, the button label deliberately reads as a generic "date" placeholder; the raw Ionic control would otherwise display today's date and make "no filter" look like a filter. Applying the filter snapshots the form into an `applied` signal and reloads from page 0, so paging always uses the last `applied` filter, not whatever is half-typed in the form. Dates are converted to ISO `yyyy-MM-dd` strings (`toIsoDate`) before the call. The pager below the table shows "showing _x_–_y_ of _z_" from the page envelope the BFF returns (`page`, `size`, `totalElements`, `totalPages`). The previous/next buttons disable at the ends of the range and while a load is in flight.
 
+*Reversed transactions.* Fineract keeps undone and corrected transactions, and interest it has recalculated, in the list. Such a row has a "Reversed" badge next to its type and its amounts are struck through (`.reversed` in `shared/css/table.scss`); the transaction page shows the same badge next to the date.
+
 *Transaction drill-down.* Clicking a transaction row navigates to the transaction route; the page shows the type, amount, and running balance for that single transaction, fetched by id, with a back-to-account button. Transaction types arrive as stable code strings (for example `savingsAccountTransactionType.deposit`) and are rendered through the translation pipe.
 
 == BFF endpoints used

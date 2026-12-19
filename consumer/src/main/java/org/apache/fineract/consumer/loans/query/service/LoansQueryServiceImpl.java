@@ -99,26 +99,10 @@ public class LoansQueryServiceImpl implements LoansQueryService {
     public LoanTransactionQueryResponse listTransactions(Jwt jwt, LoanTransactionListQuery query) {
         accessPolicyEvaluator.authorize(jwt, ConsumerAction.LOANS_VIEW, query.getLoanId(),
                 LoanQueryAccessDeniedException::new);
-        if (query.getFromDate() == null && query.getToDate() == null) {
-            return listTransactionsPassthrough(query);
-        }
-        return listTransactionsDateFiltered(query);
+        return listTransactionsInBff(query);
     }
 
-    private LoanTransactionQueryResponse listTransactionsPassthrough(LoanTransactionListQuery query) {
-        GetLoansLoanIdTransactionsResponse response = fetch(() -> fineractClient.getTransactionsPage(
-                query.getLoanId(), query.getPage(), query.getSize(), query.getSort()));
-        if (response == null || response.getContent() == null) {
-            return toTransactionPage(List.of(), query.getPage(), query.getSize(), 0L, 0);
-        }
-        List<LoanTransactionQueryData> content =
-                response.getContent().stream().map(this::toTransactionData).toList();
-        long totalElements = response.getTotalElements() == null ? 0L : response.getTotalElements();
-        int totalPages = response.getTotalPages() == null ? 0 : response.getTotalPages();
-        return toTransactionPage(content, query.getPage(), query.getSize(), totalElements, totalPages);
-    }
-
-    private LoanTransactionQueryResponse listTransactionsDateFiltered(LoanTransactionListQuery query) {
+    private LoanTransactionQueryResponse listTransactionsInBff(LoanTransactionListQuery query) {
         int page = query.getPage();
         int size = query.getSize();
         GetLoansLoanIdTransactionsResponse response = fetch(() -> fineractClient.getAllTransactions(
@@ -127,6 +111,7 @@ public class LoansQueryServiceImpl implements LoansQueryService {
             return toTransactionPage(List.of(), page, size, 0L, 0);
         }
         List<LoanTransactionQueryData> filtered = response.getContent().stream()
+                .filter(transaction -> !isReversedByFineract(transaction))
                 .filter(transaction -> isWithinDates(transaction.getDate(), query.getFromDate(), query.getToDate()))
                 .map(this::toTransactionData)
                 .toList();
@@ -139,6 +124,9 @@ public class LoansQueryServiceImpl implements LoansQueryService {
     }
 
     private static boolean isWithinDates(LocalDate date, LocalDate fromDate, LocalDate toDate) {
+        if (fromDate == null && toDate == null) {
+            return true;
+        }
         if (date == null) {
             return false;
         }
@@ -328,7 +316,20 @@ public class LoansQueryServiceImpl implements LoansQueryService {
                 .amount(transaction.getAmount())
                 .currency(transaction.getCurrency() == null ? null : transaction.getCurrency().getCode())
                 .outstandingLoanBalance(transaction.getOutstandingLoanBalance())
+                .reversed(isReversed(transaction))
                 .build();
+    }
+
+    // Only a reversal made by staff sets the flag. When a later change makes Fineract replace a transaction by
+    // itself, the date is the only mark on the old one.
+    private static boolean isReversed(GetLoansLoanIdTransactionsTransactionIdResponse transaction) {
+        return Boolean.TRUE.equals(transaction.getManuallyReversed()) || transaction.getReversedOnDate() != null;
+    }
+
+    // The old copy of a transaction that Fineract booked again by itself. Fineract is moving to leave these out of
+    // its own list, so the list leaves them out here too and only what staff undid or corrected stays visible.
+    private static boolean isReversedByFineract(GetLoansLoanIdTransactionsTransactionIdResponse transaction) {
+        return !Boolean.TRUE.equals(transaction.getManuallyReversed()) && transaction.getReversedOnDate() != null;
     }
 
     private LoanChargeQueryData toChargeData(GetLoansLoanIdChargesChargeIdResponse charge) {

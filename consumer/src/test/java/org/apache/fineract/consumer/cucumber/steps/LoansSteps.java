@@ -39,6 +39,8 @@ import org.apache.fineract.consumer.client.model.LoanAccountQueryData;
 import org.apache.fineract.consumer.client.model.LoanApplicationCommandData;
 import org.apache.fineract.consumer.client.model.LoanSchedulePreviewQueryRequest;
 import org.apache.fineract.consumer.client.model.LoanScheduleQueryData;
+import org.apache.fineract.consumer.client.model.LoanTransactionQueryData;
+import org.apache.fineract.consumer.client.model.LoanTransactionQueryResponse;
 import org.apache.fineract.consumer.client.model.SubmitLoanApplicationCommandRequest;
 import org.apache.fineract.consumer.cucumber.helpers.ConsumerApiClientFactory;
 import org.apache.fineract.consumer.cucumber.helpers.FineractSeeder;
@@ -59,6 +61,9 @@ public class LoansSteps {
     // 10,000 in 5 monthly installments at a flat 2% a month, as FineractSeeder sets the loan up.
     private static final BigDecimal FIRST_INSTALLMENT = new BigDecimal("2200");
     private static final ObjectMapper JSON = JsonMapper.builder().build();
+    private static final LocalDate REPAYMENT_DATE = FIXED_LOCAL_DATE.plusMonths(2);
+    private static final BigDecimal REPAYMENT_AMOUNT = new BigDecimal("1000");
+    private static final BigDecimal EARLIER_REPAYMENT_AMOUNT = new BigDecimal("500");
 
     private final RegistrationHelper registrationHelper = new RegistrationHelper();
     private final FineractSeeder fineractSeeder = new FineractSeeder();
@@ -68,12 +73,14 @@ public class LoansSteps {
     private LoansQueryControllerApi loansApi;
     private LoansCommandControllerApi loansCommandApi;
     private long foreignLoanId;
+    private long repaymentId;
 
     private List<LoanAccountListItemQueryData> listResult;
     private LoanAccountQueryData accountResult;
     private LoanScheduleQueryData scheduleResult;
     private LoanApplicationCommandData firstSubmission;
     private LoanApplicationCommandData secondSubmission;
+    private LoanTransactionQueryResponse transactionsResult;
     private int loanCountBeforeSubmit;
     private int errorStatus;
     private FeignException lastError;
@@ -141,6 +148,46 @@ public class LoansSteps {
     @Then("the loan request is rejected as unauthorized")
     public void loanRejectedUnauthorized() {
         assertThat(errorStatus).isEqualTo(UNAUTHORIZED);
+    }
+
+    @Given("my loan account has a repayment")
+    public void loanAccountHasRepayment() {
+        repaymentId = fineractSeeder.repayLoan(user.loanAccountId(), REPAYMENT_AMOUNT, REPAYMENT_DATE);
+    }
+
+    @Given("the bank has undone the repayment")
+    public void bankHasUndoneRepayment() {
+        fineractSeeder.undoRepayment(user.loanAccountId(), repaymentId, REPAYMENT_DATE);
+    }
+
+    // The earlier repayment now pays the first interest, so Fineract books the later one again with a new split.
+    @Given("the bank has added a repayment with an earlier date")
+    public void bankHasAddedEarlierRepayment() {
+        fineractSeeder.repayLoan(
+                user.loanAccountId(), EARLIER_REPAYMENT_AMOUNT, REPAYMENT_DATE.minusMonths(1));
+    }
+
+    @When("I list my loan account transactions")
+    public void listLoanTransactions() {
+        transactionsResult = loansApi.listLoanTransactions(user.loanAccountId(), null, null, null, null, null);
+    }
+
+    @Then("only the undone repayment is marked as reversed")
+    public void onlyUndoneRepaymentIsReversed() {
+        assertThat(transactionsResult.getContent()).hasSizeGreaterThan(1)
+                .filteredOn(LoanTransactionQueryData::getReversed)
+                .extracting(LoanTransactionQueryData::getId)
+                .containsExactly(repaymentId);
+        assertThat(loansApi.getLoanTransaction(user.loanAccountId(), repaymentId).getReversed()).isTrue();
+    }
+
+    // Fineract keeps the old copy of the repayment it booked again, marked as reversed. The list leaves it out.
+    @Then("the repayment is listed once, as valid")
+    public void repaymentIsListedOnceAsValid() {
+        assertThat(transactionsResult.getContent())
+                .filteredOn(transaction -> REPAYMENT_DATE.equals(transaction.getDate()))
+                .extracting(LoanTransactionQueryData::getReversed)
+                .containsExactly(false);
     }
 
     @Given("another client owns a loan account")

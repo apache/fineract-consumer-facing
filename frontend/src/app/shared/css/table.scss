@@ -84,6 +84,11 @@ table {
   font-weight: 500;
 }
 
+.reversed .num {
+  text-decoration: line-through;
+  color: var(--slate-500);
+}
+
 .empty-row td,
 .empty-row .cdk-cell {
   padding: 2rem 1rem;

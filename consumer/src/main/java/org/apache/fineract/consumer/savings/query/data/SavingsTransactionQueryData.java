@@ -39,4 +39,5 @@ public final class SavingsTransactionQueryData {
     private final String currency;
     private final BigDecimal runningBalance;
     private final LocalDate date;
+    private final boolean reversed;
 }

@@ -30,6 +30,7 @@ import {
   IonRouterLink,
 } from '@ionic/angular/standalone';
 import { TranslatePipe } from '../../core/adapters';
+import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
 import { LoansStore } from './loans.store';
 
 @Component({
@@ -47,6 +48,7 @@ import { LoansStore } from './loans.store';
     CurrencyPipe,
     DatePipe,
     TranslatePipe,
+    StatusBadgeComponent,
   ],
   template: `
     @if (store.selectedTransaction(); as tx) {
@@ -55,7 +57,12 @@ import { LoansStore } from './loans.store';
           <ion-card-title>{{
             'common.transaction.title' | appTranslate: { id: tx.id }
           }}</ion-card-title>
-          <ion-card-subtitle>{{ tx.date | date: 'mediumDate' }}</ion-card-subtitle>
+          <ion-card-subtitle>
+            {{ tx.date | date: 'mediumDate' }}
+            @if (tx.reversed) {
+              <app-status-badge status="common.transaction.reversed" />
+            }
+          </ion-card-subtitle>
         </ion-card-header>
         <ion-card-content>
           <p>{{ 'loans.transaction.typeLabel' | appTranslate }} {{ tx.type | appTranslate }}</p>
