@@ -239,16 +239,12 @@ class LoansQueryServiceImplTest {
     @Test
     void listTransactionsDateFilteredComputesTotalsBffSide() {
         Jwt jwt = jwt();
-        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
-                .content(List.of(
-                        transactionOn(1L, LocalDate.of(2026, 1, 1)),
-                        transactionOn(2L, LocalDate.of(2026, 1, 5)),
-                        transactionOn(3L, LocalDate.of(2026, 1, 10)),
-                        transactionOn(4L, LocalDate.of(2026, 1, 15)),
-                        transactionOn(5L, LocalDate.of(2026, 1, 20))))
-                .totalElements(999L)
-                .totalPages(99);
-        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(response);
+        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(List.of(
+                transactionOn(1L, LocalDate.of(2026, 1, 1)),
+                transactionOn(2L, LocalDate.of(2026, 1, 5)),
+                transactionOn(3L, LocalDate.of(2026, 1, 10)),
+                transactionOn(4L, LocalDate.of(2026, 1, 15)),
+                transactionOn(5L, LocalDate.of(2026, 1, 20))));
 
         LoanTransactionListQuery query = LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)
@@ -270,12 +266,10 @@ class LoansQueryServiceImplTest {
     @Test
     void listTransactionsDateFilteredSlicesRequestedPage() {
         Jwt jwt = jwt();
-        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
-                .content(List.of(
-                        transactionOn(2L, LocalDate.of(2026, 1, 5)),
-                        transactionOn(3L, LocalDate.of(2026, 1, 10)),
-                        transactionOn(4L, LocalDate.of(2026, 1, 15))));
-        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(response);
+        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(List.of(
+                transactionOn(2L, LocalDate.of(2026, 1, 5)),
+                transactionOn(3L, LocalDate.of(2026, 1, 10)),
+                transactionOn(4L, LocalDate.of(2026, 1, 15))));
 
         LoanTransactionListQuery query = LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)
@@ -294,9 +288,8 @@ class LoansQueryServiceImplTest {
     @Test
     void listTransactionsDateFilteredEmptyWhenPagePastEnd() {
         Jwt jwt = jwt();
-        GetLoansLoanIdTransactionsResponse response = new GetLoansLoanIdTransactionsResponse()
-                .content(List.of(transactionOn(2L, LocalDate.of(2026, 1, 5))));
-        when(fineractClient.getAllTransactions(LOAN_ID, null)).thenReturn(response);
+        when(fineractClient.getAllTransactions(LOAN_ID, null))
+                .thenReturn(List.of(transactionOn(2L, LocalDate.of(2026, 1, 5))));
 
         LoanTransactionListQuery query = LoanTransactionListQuery.builder()
                 .loanId(LOAN_ID)

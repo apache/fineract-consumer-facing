@@ -39,7 +39,7 @@ public interface LoansQueryFineractClient {
 
     GetLoansLoanIdTransactionsResponse getTransactionsPage(Long loanId, int page, int size, String sort);
 
-    GetLoansLoanIdTransactionsResponse getAllTransactions(Long loanId, String sort);
+    List<GetLoansLoanIdTransactionsTransactionIdResponse> getAllTransactions(Long loanId, String sort);
 
     GetLoansLoanIdTransactionsTransactionIdResponse getTransaction(Long loanId, Long transactionId);
 

@@ -121,12 +121,9 @@ public class LoansQueryServiceImpl implements LoansQueryService {
     private LoanTransactionQueryResponse listTransactionsDateFiltered(LoanTransactionListQuery query) {
         int page = query.getPage();
         int size = query.getSize();
-        GetLoansLoanIdTransactionsResponse response = fetch(() -> fineractClient.getAllTransactions(
-                query.getLoanId(), query.getSort()));
-        if (response == null || response.getContent() == null) {
-            return toTransactionPage(List.of(), page, size, 0L, 0);
-        }
-        List<LoanTransactionQueryData> filtered = response.getContent().stream()
+        List<GetLoansLoanIdTransactionsTransactionIdResponse> transactions = fetch(
+                () -> fineractClient.getAllTransactions(query.getLoanId(), query.getSort()));
+        List<LoanTransactionQueryData> filtered = transactions.stream()
                 .filter(transaction -> isWithinDates(transaction.getDate(), query.getFromDate(), query.getToDate()))
                 .map(this::toTransactionData)
                 .toList();
