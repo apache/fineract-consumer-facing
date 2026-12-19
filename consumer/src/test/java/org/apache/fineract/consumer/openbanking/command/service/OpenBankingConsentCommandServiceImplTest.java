@@ -200,6 +200,20 @@ class OpenBankingConsentCommandServiceImplTest {
 
         assertThatThrownBy(() -> service().authorise(CONSENT_ID, USER_ID))
                 .isInstanceOf(IllegalStateException.class);
+        verify(openBankingConsentCommandRepository, never()).save(any());
+    }
+
+    @Test
+    void authoriseExpiredConsentIsRejected() {
+        OpenBankingConsent consent = expiredAwaitingConsent();
+        when(openBankingConsentCommandRepository.findById(CONSENT_ID)).thenReturn(Optional.of(consent));
+
+        assertThatThrownBy(() -> service().authorise(CONSENT_ID, USER_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("expired");
+        assertThat(consent.getStatus()).isEqualTo(ConsentStatus.AWAITING_AUTHORISATION);
+        assertThat(consent.getUserId()).isNull();
+        verify(openBankingConsentCommandRepository, never()).save(any());
     }
 
     @Test
@@ -212,6 +226,30 @@ class OpenBankingConsentCommandServiceImplTest {
         assertThat(consent.getStatus()).isEqualTo(ConsentStatus.REJECTED);
         assertThat(consent.getUserId()).isEqualTo(USER_ID);
         verify(openBankingConsentCommandRepository).save(consent);
+    }
+
+    @Test
+    void rejectExpiredConsentIsRejected() {
+        OpenBankingConsent consent = expiredAwaitingConsent();
+        when(openBankingConsentCommandRepository.findById(CONSENT_ID)).thenReturn(Optional.of(consent));
+
+        assertThatThrownBy(() -> service().reject(CONSENT_ID, USER_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("expired");
+        assertThat(consent.getStatus()).isEqualTo(ConsentStatus.AWAITING_AUTHORISATION);
+        assertThat(consent.getUserId()).isNull();
+        verify(openBankingConsentCommandRepository, never()).save(any());
+    }
+
+    @Test
+    void rejectNonAwaitingConsentIsRejected() {
+        OpenBankingConsent consent = authorisedConsent();
+        when(openBankingConsentCommandRepository.findById(CONSENT_ID)).thenReturn(Optional.of(consent));
+
+        assertThatThrownBy(() -> service().reject(CONSENT_ID, USER_ID))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(consent.getStatus()).isEqualTo(ConsentStatus.AUTHORISED);
+        verify(openBankingConsentCommandRepository, never()).save(any());
     }
 
     @Test
@@ -290,6 +328,12 @@ class OpenBankingConsentCommandServiceImplTest {
     private static OpenBankingConsent awaitingConsent() {
         return OpenBankingConsent.createAwaitingAuthorisation(CONSENT_ID, TPP_CLIENT_ID,
                 EnumSet.of(OpenBankingPermission.READ_ACCOUNTS_BASIC, OpenBankingPermission.READ_BALANCES), CONSENT_TTL);
+    }
+
+    private static OpenBankingConsent expiredAwaitingConsent() {
+        return OpenBankingConsent.createAwaitingAuthorisation(CONSENT_ID, TPP_CLIENT_ID,
+                EnumSet.of(OpenBankingPermission.READ_ACCOUNTS_BASIC, OpenBankingPermission.READ_BALANCES),
+                Duration.ofMinutes(-1));
     }
 
     private static OpenBankingConsent authorisedConsent() {

@@ -43,10 +43,11 @@ import org.apache.fineract.consumer.infrastructure.oauth2.data.OAuth2Constants;
 import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentLookupPort;
 import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentRecorderPort;
 import org.apache.fineract.consumer.infrastructure.oauth2.filter.OAuth2UserAuthenticationFilter;
-import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2RefreshTokenConsentValidator;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2AccessTokenCustomizer;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2AuthorizationCodeConsentValidator;
 import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentAuthorizeRequestValidator;
 import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentDecisionCustomizer;
-import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2AccessTokenCustomizer;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2RefreshTokenConsentValidator;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
@@ -75,6 +76,7 @@ import org.springframework.security.oauth2.server.authorization.JdbcOAuth2Author
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsent;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationValidator;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationProvider;
@@ -242,7 +244,7 @@ public class OAuth2AuthorizationServerConfig {
                         .authenticationProviders(providers -> customizeAuthorizationProviders(providers,
                                 consentValidator, consentDecisionCustomizer)))
                 .tokenEndpoint(tokenEndpoint -> tokenEndpoint
-                        .authenticationProviders(providers -> wrapRefreshTokenProvider(providers,
+                        .authenticationProviders(providers -> wrapTokenGrantProviders(providers,
                                 oAuth2AuthorizationService, consentLookup)));
     }
 
@@ -270,12 +272,19 @@ public class OAuth2AuthorizationServerConfig {
         }
     }
 
-    private static void wrapRefreshTokenProvider(List<AuthenticationProvider> providers,
+    static void wrapTokenGrantProviders(List<AuthenticationProvider> providers,
             OAuth2AuthorizationService oAuth2AuthorizationService, OAuth2ConsentLookupPort consentLookup) {
-        providers.replaceAll(provider -> provider instanceof OAuth2RefreshTokenAuthenticationProvider
-                ? new OAuth2RefreshTokenConsentValidator(provider, oAuth2AuthorizationService,
-                        consentLookup)
-                : provider);
+        providers.replaceAll(provider -> {
+            if (provider instanceof OAuth2AuthorizationCodeAuthenticationProvider) {
+                return new OAuth2AuthorizationCodeConsentValidator(provider, oAuth2AuthorizationService,
+                        consentLookup);
+            }
+            if (provider instanceof OAuth2RefreshTokenAuthenticationProvider) {
+                return new OAuth2RefreshTokenConsentValidator(provider, oAuth2AuthorizationService,
+                        consentLookup);
+            }
+            return provider;
+        });
     }
 
     private static AuthenticationEntryPoint loginRedirectEntryPoint(OAuth2ConsumerProperties oauth2Properties) {

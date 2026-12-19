@@ -28,15 +28,24 @@ import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.consumer.infrastructure.audit.data.AuditEventType;
 import org.apache.fineract.consumer.infrastructure.audit.data.NonTransactionalAuditEvent;
-import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentRecorderPort;
+import org.apache.fineract.consumer.infrastructure.oauth2.data.OAuth2Constants;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationException;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationContext;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationToken;
 
 @RequiredArgsConstructor
 public class OAuth2ConsentDecisionCustomizer
         implements Consumer<OAuth2AuthorizationConsentAuthenticationContext> {
 
+    private static final String CONSENT_ID_ERROR_DESCRIPTION =
+            "OAuth 2.0 Parameter: " + OAuth2Constants.CONSENT_ID;
     private static final String DETAIL_CONSENT_ID = "consentId";
     private static final String DETAIL_TPP_CLIENT_ID = "tppClientId";
     private static final String DETAIL_SCOPES = "scopes";
@@ -54,13 +63,37 @@ public class OAuth2ConsentDecisionCustomizer
         UUID userId = UUID.fromString(context.getAuthorization().getPrincipalName());
         Set<GrantedAuthority> approvedAuthorities = new HashSet<>();
         context.getAuthorizationConsent().authorities(approvedAuthorities::addAll);
-        if (approvedAuthorities.isEmpty()) {
-            consentRecorder.reject(consentId, userId);
-            publishConsentDenied(consentId, context);
-        } else {
-            consentRecorder.authorise(consentId, userId);
-            publishConsentGranted(consentId, context);
+        try {
+            if (approvedAuthorities.isEmpty()) {
+                consentRecorder.reject(consentId, userId);
+                publishConsentDenied(consentId, context);
+            } else {
+                consentRecorder.authorise(consentId, userId);
+                publishConsentGranted(consentId, context);
+            }
+        } catch (IllegalStateException e) {
+            throw invalidConsentRequest(context, e);
         }
+    }
+
+    private static OAuth2AuthorizationCodeRequestAuthenticationException invalidConsentRequest(
+            OAuth2AuthorizationConsentAuthenticationContext context, IllegalStateException cause) {
+        OAuth2Error error = new OAuth2Error(OAuth2ErrorCodes.INVALID_REQUEST, CONSENT_ID_ERROR_DESCRIPTION, null);
+        OAuth2AuthorizationRequest authorizationRequest = context.getAuthorizationRequest();
+        OAuth2AuthorizationConsentAuthenticationToken consentAuthentication = context.getAuthentication();
+        OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication = null;
+        if (authorizationRequest != null && consentAuthentication.getPrincipal() instanceof Authentication principal) {
+            authorizationCodeRequestAuthentication = new OAuth2AuthorizationCodeRequestAuthenticationToken(
+                    authorizationRequest.getAuthorizationUri(),
+                    authorizationRequest.getClientId(),
+                    principal,
+                    authorizationRequest.getRedirectUri(),
+                    authorizationRequest.getState(),
+                    authorizationRequest.getScopes(),
+                    authorizationRequest.getAdditionalParameters());
+        }
+        return new OAuth2AuthorizationCodeRequestAuthenticationException(
+                error, cause, authorizationCodeRequestAuthentication);
     }
 
     private void publishConsentGranted(UUID consentId, OAuth2AuthorizationConsentAuthenticationContext context) {

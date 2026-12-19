@@ -118,3 +118,38 @@ Feature: Open banking consent and account access
     When the user revokes the consent
     And the TPP refreshes the open banking token
     Then the token exchange is rejected with "invalid_grant"
+
+  Scenario: Approving a consent that expired while on the consent page is rejected without a code
+    Given a logged-in open banking customer with accounts
+    And the TPP holds a client-credentials token
+    And the TPP creates an account access consent with permissions "ReadAccountsBasic,ReadBalances"
+    When the user opens the authorize link with their login session
+    Then the browser is redirected to the consent page
+    When the consent expires in the database
+    And the user approves the consent on the consent page
+    Then the TPP callback receives an invalid request error and no code
+    And the TPP sees the consent status as "AWAITING_AUTHORISATION"
+
+  Scenario: Submitting a second consent approval from another ceremony is rejected without a code
+    Given a logged-in open banking customer with accounts
+    And the TPP holds a client-credentials token
+    And the TPP creates an account access consent with permissions "ReadAccountsBasic,ReadBalances"
+    When the user opens the authorize link with their login session
+    Then the browser is redirected to the consent page
+    When the user opens a second consent ceremony for the same consent
+    And the user approves the consent on the consent page
+    Then the TPP callback receives an authorization code
+    When the user approves the consent on the second consent page
+    Then the TPP callback receives an invalid request error and no code
+
+  Scenario: Code exchange is rejected after the user revokes the consent
+    Given a granted open banking consent with a pending authorization code
+    When the user revokes the consent
+    And the TPP exchanges the code using the correct PKCE verifier
+    Then the token exchange is rejected with "invalid_grant"
+
+  Scenario: Code exchange is rejected after the consent expires
+    Given a granted open banking consent with a pending authorization code
+    When the consent expires in the database
+    And the TPP exchanges the code using the correct PKCE verifier
+    Then the token exchange is rejected with "invalid_grant"

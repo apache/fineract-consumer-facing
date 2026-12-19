@@ -19,11 +19,22 @@
 
 package org.apache.fineract.consumer.infrastructure.configs;
 
-import org.apache.fineract.consumer.infrastructure.configs.JwtProperties;
-import org.apache.fineract.consumer.infrastructure.oauth2.data.OAuth2Constants;
-import org.junit.jupiter.api.Test;
-import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.fineract.consumer.infrastructure.oauth2.data.OAuth2Constants;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2AuthorizationCodeConsentValidator;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentLookupPort;
+import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2RefreshTokenConsentValidator;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 
 class OAuth2AuthorizationServerConfigTest {
 
@@ -45,5 +56,24 @@ class OAuth2AuthorizationServerConfigTest {
                 .isEqualTo(OAuth2Constants.TOKEN_REVOCATION_ENDPOINT);
         assertThat(settings.getTokenIntrospectionEndpoint())
                 .isEqualTo(OAuth2Constants.TOKEN_INTROSPECTION_ENDPOINT);
+    }
+
+    @Test
+    void wrapTokenGrantProvidersWrapsAuthorizationCodeAndRefreshTokenProvidersOnly() {
+        OAuth2AuthorizationCodeAuthenticationProvider codeProvider =
+                mock(OAuth2AuthorizationCodeAuthenticationProvider.class);
+        OAuth2RefreshTokenAuthenticationProvider refreshProvider =
+                mock(OAuth2RefreshTokenAuthenticationProvider.class);
+        OAuth2ClientCredentialsAuthenticationProvider clientCredentialsProvider =
+                mock(OAuth2ClientCredentialsAuthenticationProvider.class);
+        List<AuthenticationProvider> providers = new ArrayList<>(
+                List.of(codeProvider, refreshProvider, clientCredentialsProvider));
+
+        OAuth2AuthorizationServerConfig.wrapTokenGrantProviders(
+                providers, mock(OAuth2AuthorizationService.class), mock(OAuth2ConsentLookupPort.class));
+
+        assertThat(providers.get(0)).isInstanceOf(OAuth2AuthorizationCodeConsentValidator.class);
+        assertThat(providers.get(1)).isInstanceOf(OAuth2RefreshTokenConsentValidator.class);
+        assertThat(providers.get(2)).isSameAs(clientCredentialsProvider);
     }
 }

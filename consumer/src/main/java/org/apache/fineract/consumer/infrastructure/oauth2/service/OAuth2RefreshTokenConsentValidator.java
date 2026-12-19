@@ -48,7 +48,7 @@ public class OAuth2RefreshTokenConsentValidator implements AuthenticationProvide
         OAuth2Authorization authorization = authorizationService
                 .findByToken(refreshAuthentication.getRefreshToken(), OAuth2TokenType.REFRESH_TOKEN);
         if (authorization != null) {
-            requireAuthorisedConsent(authorization);
+            requireAuthorisedConsent(authorization, consentLookup);
         }
         return delegate.authenticate(authentication);
     }
@@ -58,7 +58,7 @@ public class OAuth2RefreshTokenConsentValidator implements AuthenticationProvide
         return delegate.supports(authentication);
     }
 
-    private void requireAuthorisedConsent(OAuth2Authorization authorization) {
+    static void requireAuthorisedConsent(OAuth2Authorization authorization, OAuth2ConsentLookupPort consentLookup) {
         UUID consentId = OAuth2ConsentIdExtractor.consentIdOf(authorization);
         OAuth2ConsentData consent = consentId != null
                 ? consentLookup.findConsent(consentId).orElse(null)

@@ -35,13 +35,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsent;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationException;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationContext;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -109,6 +113,39 @@ class OAuth2ConsentDecisionCustomizerTest {
         verifyNoInteractions(consentRecorder, eventPublisher);
     }
 
+    @Test
+    void unusableConsentOnApprovalThrowsInvalidRequestWithoutPublishingAuditEvent() {
+        doThrow(new IllegalStateException("consent has expired"))
+                .when(consentRecorder).authorise(CONSENT_ID, USER_ID);
+
+        assertThatThrownBy(() -> customizer().accept(context(authorizationCarryingConsentId(), APPROVED_SCOPES)))
+                .isInstanceOfSatisfying(OAuth2AuthorizationCodeRequestAuthenticationException.class, exception -> {
+                    assertThat(exception.getError().getErrorCode()).isEqualTo(OAuth2ErrorCodes.INVALID_REQUEST);
+                    assertThat(exception.getError().getDescription()).contains(OAuth2Constants.CONSENT_ID);
+                    assertThat(exception.getAuthorizationCodeRequestAuthentication()).isNotNull();
+                    assertThat(exception.getAuthorizationCodeRequestAuthentication().getRedirectUri())
+                            .isEqualTo(REDIRECT_URI);
+                    assertThat(exception.getAuthorizationCodeRequestAuthentication().getState()).isEqualTo(STATE);
+                });
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void unusableConsentOnDenialThrowsInvalidRequestWithoutPublishingAuditEvent() {
+        doThrow(new IllegalStateException("consent is AUTHORISED, expected AWAITING_AUTHORISATION"))
+                .when(consentRecorder).reject(CONSENT_ID, USER_ID);
+
+        assertThatThrownBy(() -> customizer().accept(context(authorizationCarryingConsentId(), Set.of())))
+                .isInstanceOfSatisfying(OAuth2AuthorizationCodeRequestAuthenticationException.class, exception -> {
+                    assertThat(exception.getError().getErrorCode()).isEqualTo(OAuth2ErrorCodes.INVALID_REQUEST);
+                    assertThat(exception.getError().getDescription()).contains(OAuth2Constants.CONSENT_ID);
+                    assertThat(exception.getAuthorizationCodeRequestAuthentication()).isNotNull();
+                    assertThat(exception.getAuthorizationCodeRequestAuthentication().getRedirectUri())
+                            .isEqualTo(REDIRECT_URI);
+                });
+        verifyNoInteractions(eventPublisher);
+    }
+
     private OAuth2ConsentDecisionCustomizer customizer() {
         return new OAuth2ConsentDecisionCustomizer(consentRecorder, eventPublisher);
     }
@@ -159,6 +196,7 @@ class OAuth2ConsentDecisionCustomizerTest {
                 .authorizationUri("https://bff.example" + OAuth2Constants.AUTHORIZATION_ENDPOINT)
                 .clientId(TPP_CLIENT_ID)
                 .redirectUri(REDIRECT_URI)
+                .state(STATE)
                 .additionalParameters(parameters -> {
                     if (withConsentId) {
                         parameters.put(OAuth2Constants.CONSENT_ID, CONSENT_ID.toString());

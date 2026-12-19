@@ -22,6 +22,7 @@ package org.apache.fineract.consumer.openbanking.command.service;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.consumer.infrastructure.oauth2.service.OAuth2ConsentRecorderPort;
+import org.apache.fineract.consumer.openbanking.command.exception.OpenBankingConsentCommandNotFoundException;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -32,11 +33,19 @@ public class OpenBankingConsentRecorderAdapter implements OAuth2ConsentRecorderP
 
     @Override
     public void authorise(UUID consentId, UUID userId) {
-        openBankingConsentCommandService.authorise(consentId, userId);
+        try {
+            openBankingConsentCommandService.authorise(consentId, userId);
+        } catch (OpenBankingConsentCommandNotFoundException e) {
+            throw new IllegalStateException("consent not found", e);
+        }
     }
 
     @Override
     public void reject(UUID consentId, UUID userId) {
-        openBankingConsentCommandService.reject(consentId, userId);
+        try {
+            openBankingConsentCommandService.reject(consentId, userId);
+        } catch (OpenBankingConsentCommandNotFoundException e) {
+            throw new IllegalStateException("consent not found", e);
+        }
     }
 }
