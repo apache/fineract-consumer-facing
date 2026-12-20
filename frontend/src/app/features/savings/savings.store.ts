@@ -19,6 +19,7 @@
 
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subscription } from 'rxjs';
 import {
   SAVINGS_API,
   SavingsAccountListItemQueryData,
@@ -34,6 +35,7 @@ import { byAccountNo } from '../../shared/utils/account-sort';
 export class SavingsStore {
   private readonly api = inject(SAVINGS_API);
   private readonly destroyRef = inject(DestroyRef);
+  private transactionsRequest?: Subscription;
 
   readonly accounts = signal<SavingsAccountListItemQueryData[]>([]);
   readonly selected = signal<SavingsAccountQueryData | null>(null);
@@ -89,9 +91,10 @@ export class SavingsStore {
   }
 
   loadTransactions(savingsId: number, filter: TransactionFilter = {}): void {
+    this.transactionsRequest?.unsubscribe();
     this.transactions.set([]);
     this.loading.set(true);
-    this.api
+    this.transactionsRequest = this.api
       .searchTransactions(savingsId, filter)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

@@ -170,6 +170,46 @@ test('loan detail: a repaid loan has no next due payment', async ({ page }) => {
   await expect(page.getByText('Next due:')).toHaveCount(0);
 });
 
+test('loan detail: a late initial response cannot overwrite an applied filter', async ({
+  page,
+}) => {
+  await mockResumedSession(page);
+  await mockLoanDetail(page, 'loanStatusType.active');
+
+  const initialResponse = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === `/api/v1/loans/${LOAN_ID}/transactions`,
+    async (route) => {
+      const size = Number(new URL(route.request().url()).searchParams.get('size'));
+      if (size === 20) {
+        await initialResponse.promise;
+      }
+      await route.fulfill({
+        json: {
+          content: [{ id: size, date: '2026-07-01', amount: size, currency: 'USD' }],
+          page: 0,
+          size,
+          totalElements: 1,
+          totalPages: 1,
+        },
+      });
+    },
+  );
+
+  try {
+    await page.goto(`/loans/${LOAN_ID}`);
+    await page.locator('ion-input[formControlName="size"] input').fill('10');
+    await page.getByRole('button', { name: 'Apply filter' }).click();
+    await expect(page.getByText('$10.00', { exact: true })).toBeVisible();
+
+    initialResponse.resolve();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText('$10.00', { exact: true })).toBeVisible();
+  } finally {
+    initialResponse.resolve();
+  }
+});
+
 test('loan apply: a submitted draft locks the submit button so no second application is filed', async ({
   page,
 }) => {
