@@ -110,6 +110,9 @@ public class OpenBankingConsent {
         if (status != ConsentStatus.AWAITING_AUTHORISATION) {
             throw new IllegalStateException("consent is " + status + ", expected AWAITING_AUTHORISATION");
         }
+        if (!expiresAt.isAfter(Instant.now())) {
+            throw new IllegalStateException("consent has expired");
+        }
     }
 
     private void transitionTo(ConsentStatus newStatus) {

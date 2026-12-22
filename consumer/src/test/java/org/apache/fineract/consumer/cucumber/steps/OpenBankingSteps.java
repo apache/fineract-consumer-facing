@@ -33,6 +33,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -84,9 +88,15 @@ public class OpenBankingSteps {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private static final String JDBC_URL = System.getenv()
+            .getOrDefault("BFF_DB_URL", "jdbc:postgresql://localhost:5432/consumerapp");
+    private static final String JDBC_USER = System.getenv().getOrDefault("BFF_DB_USER", "consumerapp");
+    private static final String JDBC_PASSWORD = System.getenv().getOrDefault("BFF_DB_PASSWORD", "password");
     private static final String COUNT_CONSENT_SERVER_EVENT_SQL =
             "SELECT count(*) FROM audit_events WHERE event_type = ? AND source = ? "
                     + "AND details->>'consentId' = ?";
+    private static final String EXPIRE_CONSENT_SQL =
+            "UPDATE open_banking_consents SET expires_at = now() - interval '1 minute' WHERE id = ?";
 
     private final RegistrationHelper registrationHelper = new RegistrationHelper();
     private final LoginHelper loginHelper = new LoginHelper();
@@ -100,6 +110,8 @@ public class OpenBankingSteps {
     private String codeVerifier;
     private Map<String, String> consentPageParams;
     private String xsrfToken;
+    private Map<String, String> secondConsentPageParams;
+    private String secondXsrfToken;
     private String authorizationCode;
     private String openBankingAccessToken;
     private String openBankingRefreshToken;
@@ -231,6 +243,38 @@ public class OpenBankingSteps {
     @When("the user denies the consent on the consent page")
     public void denyConsentOnConsentPage() {
         lastResponse = openBankingClient.submitConsentDecision(accessToken, xsrfToken, decisionFields(false));
+    }
+
+    @When("the user opens a second consent ceremony for the same consent")
+    public void openSecondConsentCeremony() {
+        HttpResponse<String> response = openBankingClient.authorize(accessToken,
+                authorizeParams(consentId, randomUrlSafeToken(), randomUrlSafeToken()));
+        assertThat(response.statusCode()).isEqualTo(FOUND);
+        String location = locationHeader(response);
+        assertThat(location).startsWith(
+                OpenBankingClient.FRONTEND_BASE_URL + OAuth2Constants.CONSENT_PAGE_PATH + "?");
+        secondConsentPageParams = queryParams(location);
+        secondXsrfToken = xsrfCookie(response);
+        assertThat(secondXsrfToken).isNotBlank();
+    }
+
+    @When("the user approves the consent on the second consent page")
+    public void approveSecondConsentPage() {
+        lastResponse = openBankingClient.submitConsentDecision(
+                accessToken, secondXsrfToken, decisionFields(secondConsentPageParams, secondXsrfToken, true));
+    }
+
+    @When("the consent expires in the database")
+    public void expireConsentInDatabase() {
+        try (Connection connection = DriverManager.getConnection(JDBC_URL, JDBC_USER, JDBC_PASSWORD);
+             PreparedStatement statement = connection.prepareStatement(EXPIRE_CONSENT_SQL)) {
+            statement.setObject(1, UUID.fromString(consentId));
+            assertThat(statement.executeUpdate()).isEqualTo(1);
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Failed to expire consent in open_banking_consents at " + JDBC_URL
+                            + "; is the Docker Compose stack up?", e);
+        }
     }
 
     @Then("the TPP callback receives an authorization code")
@@ -451,29 +495,38 @@ public class OpenBankingSteps {
     private Map<String, String> authorizeParams(String requestedConsentId) {
         tppState = randomUrlSafeToken();
         codeVerifier = randomUrlSafeToken();
+        return authorizeParams(requestedConsentId, tppState, codeVerifier);
+    }
+
+    private static Map<String, String> authorizeParams(String requestedConsentId, String state, String verifier) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put(OAuth2ParameterNames.RESPONSE_TYPE, OAuth2AuthorizationResponseType.CODE.getValue());
         params.put(OAuth2ParameterNames.CLIENT_ID, OpenBankingClient.TPP_CLIENT_ID);
         params.put(OAuth2ParameterNames.REDIRECT_URI, OpenBankingClient.REDIRECT_URI);
         params.put(OAuth2ParameterNames.SCOPE, AuthenticationConstants.SCOPE_OPENBANKING_ACCOUNTS_READ);
-        params.put(OAuth2ParameterNames.STATE, tppState);
-        params.put(PkceParameterNames.CODE_CHALLENGE, codeChallenge(codeVerifier));
+        params.put(OAuth2ParameterNames.STATE, state);
+        params.put(PkceParameterNames.CODE_CHALLENGE, codeChallenge(verifier));
         params.put(PkceParameterNames.CODE_CHALLENGE_METHOD, PKCE_CHALLENGE_METHOD_S256);
         params.put(OAuth2Constants.CONSENT_ID, requestedConsentId);
         return params;
     }
 
+    private List<Map.Entry<String, String>> decisionFields(boolean approve) {
+        return decisionFields(consentPageParams, xsrfToken, approve);
+    }
+
     // The scope list never ends in a separator, so String.split dropping trailing empties is moot.
     @SuppressWarnings("StringSplitter")
-    private List<Map.Entry<String, String>> decisionFields(boolean approve) {
+    private static List<Map.Entry<String, String>> decisionFields(Map<String, String> pageParams, String csrfToken,
+            boolean approve) {
         List<Map.Entry<String, String>> fields = new ArrayList<>();
         fields.add(OpenBankingClient.entry(OAuth2ParameterNames.CLIENT_ID,
-                consentPageParams.get(OAuth2ParameterNames.CLIENT_ID)));
+                pageParams.get(OAuth2ParameterNames.CLIENT_ID)));
         fields.add(OpenBankingClient.entry(OAuth2ParameterNames.STATE,
-                consentPageParams.get(OAuth2ParameterNames.STATE)));
-        fields.add(OpenBankingClient.entry(OpenBankingClient.CSRF_FORM_FIELD, xsrfToken));
+                pageParams.get(OAuth2ParameterNames.STATE)));
+        fields.add(OpenBankingClient.entry(OpenBankingClient.CSRF_FORM_FIELD, csrfToken));
         if (approve) {
-            for (String scope : consentPageParams.get(OAuth2ParameterNames.SCOPE).split(SCOPE_SEPARATOR)) {
+            for (String scope : pageParams.get(OAuth2ParameterNames.SCOPE).split(SCOPE_SEPARATOR)) {
                 fields.add(OpenBankingClient.entry(OAuth2ParameterNames.SCOPE, scope));
             }
         }
