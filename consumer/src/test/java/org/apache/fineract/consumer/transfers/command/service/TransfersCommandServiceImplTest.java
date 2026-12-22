@@ -67,6 +67,7 @@ import org.apache.fineract.consumer.transfers.command.data.TransferConstants;
 import org.apache.fineract.consumer.transfers.command.exception.TransferAccessDeniedException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferBeneficiaryLimitExceededException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferInProgressException;
+import org.apache.fineract.consumer.transfers.command.exception.TransferInsufficientBalanceException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferInvalidException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferLoanNotActiveException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferLoanOverpaymentException;
@@ -242,10 +243,23 @@ class TransfersCommandServiceImplTest {
     }
 
     private static FeignException feignException(int status) {
+        return feignException(status, null);
+    }
+
+    private static FeignException feignException(int status, String body) {
         Request request = Request.create(Request.HttpMethod.POST, "/test", Map.of(), null,
                 StandardCharsets.UTF_8, null);
-        Response response = Response.builder().status(status).request(request).headers(Map.of()).build();
-        return FeignException.errorStatus("test", response);
+        Response.Builder response = Response.builder().status(status).request(request).headers(Map.of());
+        if (body != null) {
+            response.body(body, StandardCharsets.UTF_8);
+        }
+        return FeignException.errorStatus("test", response.build());
+    }
+
+    private static FeignException forbidden(String fineractCode) {
+        return feignException(403, """
+                {"httpStatusCode":"403","errors":[{"userMessageGlobalisationCode":"%s"}]}"""
+                .formatted(fineractCode));
     }
 
     private void stubConfirmUpToUpstreamWrite() {
@@ -827,6 +841,43 @@ class TransfersCommandServiceImplTest {
         assertThatThrownBy(() -> service.confirm(jwt(), confirmSavingsCommand()))
                 .isInstanceOf(TransferInProgressException.class)
                 .hasFieldOrPropertyWithValue("code", TransferInProgressException.CODE);
+
+        verify(idempotencyKeyHolder).clear();
+    }
+
+    @Test
+    void confirmReportsAnInsufficientBalanceInsteadOfAnUpstreamFailure() {
+        stubConfirmUpToUpstreamWrite();
+        when(transferFineractClient.createAccountTransfer(any()))
+                .thenThrow(forbidden(TransferConstants.FINERACT_INSUFFICIENT_BALANCE_CODE));
+
+        assertThatThrownBy(() -> service.confirm(jwt(), confirmSavingsCommand()))
+                .isInstanceOf(TransferInsufficientBalanceException.class)
+                .hasFieldOrPropertyWithValue("code", TransferInsufficientBalanceException.CODE);
+
+        verify(idempotencyKeyHolder).clear();
+    }
+
+    @Test
+    void confirmKeepsReportingUpstreamUnavailableForAnyOtherForbiddenAnswer() {
+        stubConfirmUpToUpstreamWrite();
+        when(transferFineractClient.createAccountTransfer(any())).thenThrow(forbidden("error.msg.not.authorized"));
+
+        assertThatThrownBy(() -> service.confirm(jwt(), confirmSavingsCommand()))
+                .isInstanceOf(TransferUpstreamUnavailableException.class)
+                .hasFieldOrPropertyWithValue("code", TransferUpstreamUnavailableException.CODE);
+
+        verify(idempotencyKeyHolder).clear();
+    }
+
+    @Test
+    void confirmKeepsReportingUpstreamUnavailableForAForbiddenAnswerWithoutABody() {
+        stubConfirmUpToUpstreamWrite();
+        when(transferFineractClient.createAccountTransfer(any())).thenThrow(feignException(403));
+
+        assertThatThrownBy(() -> service.confirm(jwt(), confirmSavingsCommand()))
+                .isInstanceOf(TransferUpstreamUnavailableException.class)
+                .hasFieldOrPropertyWithValue("code", TransferUpstreamUnavailableException.CODE);
 
         verify(idempotencyKeyHolder).clear();
     }

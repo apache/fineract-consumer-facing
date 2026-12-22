@@ -36,4 +36,7 @@ public final class TransferConstants {
     public static final String DATE_FORMAT = "yyyy-MM-dd";
 
     public static final String DEFAULT_DESCRIPTION = "Consumer initiated transfer";
+
+    public static final String FINERACT_INSUFFICIENT_BALANCE_CODE =
+            "error.msg.savingsaccount.transaction.insufficient.account.balance";
 }

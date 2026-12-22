@@ -19,6 +19,7 @@
 
 package org.apache.fineract.consumer.transfers.command.service;
 
+import feign.FeignException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
@@ -53,6 +54,7 @@ import org.apache.fineract.consumer.transfers.command.data.TransferConstants;
 import org.apache.fineract.consumer.transfers.command.exception.TransferAccessDeniedException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferBeneficiaryLimitExceededException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferInProgressException;
+import org.apache.fineract.consumer.transfers.command.exception.TransferInsufficientBalanceException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferInvalidException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferLoanNotActiveException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferLoanOverpaymentException;
@@ -261,7 +263,17 @@ public class TransfersCommandServiceImpl implements TransfersCommandService {
                 e -> new TransferNotFoundException(),
                 TransferInvalidException::new,
                 TransferInProgressException::new,
-                TransferUpstreamUnavailableException::new);
+                TransfersCommandServiceImpl::translateWriteFailure);
+    }
+
+    // Fineract answers 403 for a broken business rule and for a missing permission of the BFF's own user alike,
+    // so only the code in the body tells an account that holds too little from an upstream problem.
+    private static RuntimeException translateWriteFailure(FeignException e) {
+        if (e instanceof FeignException.Forbidden
+                && e.contentUTF8().contains(TransferConstants.FINERACT_INSUFFICIENT_BALANCE_CODE)) {
+            return new TransferInsufficientBalanceException(e);
+        }
+        return new TransferUpstreamUnavailableException(e);
     }
 
 }
