@@ -19,7 +19,7 @@
 
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, tap } from 'rxjs';
+import { Observable, Subscription, tap } from 'rxjs';
 import {
   LOAN_API,
   LoanAccountListItemQueryData,
@@ -43,6 +43,7 @@ import { byAccountNo } from '../../shared/utils/account-sort';
 export class LoansStore {
   private readonly api = inject(LOAN_API);
   private readonly destroyRef = inject(DestroyRef);
+  private transactionsRequest?: Subscription;
 
   readonly loans = signal<LoanAccountListItemQueryData[]>([]);
   readonly selected = signal<LoanAccountQueryData | null>(null);
@@ -124,9 +125,10 @@ export class LoansStore {
   }
 
   loadTransactions(loanId: number, filter: TransactionFilter = {}): void {
+    this.transactionsRequest?.unsubscribe();
     this.transactions.set([]);
     this.loading.set(true);
-    this.api
+    this.transactionsRequest = this.api
       .listTransactions(loanId, filter)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

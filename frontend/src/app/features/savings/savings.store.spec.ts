@@ -87,4 +87,24 @@ describe('SavingsStore', () => {
     expect(store.transactionsTotalElements()).toBe(25);
     expect(store.transactionsTotalPages()).toBe(3);
   });
+
+  it('cancels the previous transaction request when a new filter is applied', () => {
+    store.loadTransactions(SAVINGS_ID, { size: 20 });
+    const initial = controller.expectOne((r) => r.url === SAVINGS_TRANSACTIONS_URL);
+
+    store.loadTransactions(SAVINGS_ID, { size: 10 });
+    expect(initial.cancelled).toBe(true);
+    controller
+      .expectOne((r) => r.url === SAVINGS_TRANSACTIONS_URL)
+      .flush({
+        content: [{ id: 11, amount: 100 }],
+        page: 0,
+        size: 10,
+        totalElements: 1,
+        totalPages: 1,
+      });
+
+    expect(store.transactions()).toEqual([{ id: 11, amount: 100 }]);
+    expect(store.transactionsSize()).toBe(10);
+  });
 });
