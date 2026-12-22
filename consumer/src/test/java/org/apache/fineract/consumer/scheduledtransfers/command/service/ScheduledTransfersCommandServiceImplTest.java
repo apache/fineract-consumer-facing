@@ -85,6 +85,7 @@ import org.apache.fineract.consumer.scheduledtransfers.command.exception.Schedul
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferBeneficiaryLimitExceededException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferCurrencyMismatchException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferDisabledException;
+import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferIdempotencyKeyConflictException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferInProgressException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferNotFoundException;
@@ -589,6 +590,94 @@ class ScheduledTransfersCommandServiceImplTest {
         assertThat(keptAfterUnknownOutcome.getFineractStandingInstructionId()).isEqualTo(STANDING_INSTRUCTION_ID);
         verify(repository).claim(eq(keptAfterUnknownOutcome.getId()), any(), any());
         verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void confirmRejectsReusingAnIdempotencyKeyWithADifferentDestinationWhenLinked() {
+        ScheduledTransfer linked = linkedTransfer();
+        when(repository.findByIdempotencyKey(IdempotencyKeyDeriver.derive(PUBLIC_ID, IDEMPOTENCY_KEY).getValue()))
+                .thenReturn(Optional.of(linked));
+        ConfirmScheduledTransferCommand differentDestination =
+                confirmBuilder(ScheduledTransferFrequency.MONTHLY).toAccountId(OTHER_SAVINGS_ID).build();
+
+        assertThatThrownBy(() -> service.confirm(jwt(), differentDestination))
+                .isInstanceOf(ScheduledTransferIdempotencyKeyConflictException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferIdempotencyKeyConflictException.CODE);
+        verifyNoInteractions(standingInstructionFineractClient, eventPublisher);
+        verify(repository, never()).saveAndFlush(any());
+        verify(repository, never()).claim(any(), any(), any());
+        verify(repository, never()).delete(any());
+        verify(repository, never()).releaseClaim(any());
+    }
+
+    @Test
+    void confirmRejectsReusingAnIdempotencyKeyWithADifferentSourceWhenLinked() {
+        ScheduledTransfer linked = linkedTransfer();
+        when(repository.findByIdempotencyKey(IdempotencyKeyDeriver.derive(PUBLIC_ID, IDEMPOTENCY_KEY).getValue()))
+                .thenReturn(Optional.of(linked));
+        ConfirmScheduledTransferCommand differentSource =
+                confirmBuilder(ScheduledTransferFrequency.MONTHLY).fromAccountId(OTHER_SAVINGS_ID).build();
+
+        assertThatThrownBy(() -> service.confirm(jwt(), differentSource))
+                .isInstanceOf(ScheduledTransferIdempotencyKeyConflictException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferIdempotencyKeyConflictException.CODE);
+        verifyNoInteractions(standingInstructionFineractClient, eventPublisher);
+        verify(repository, never()).saveAndFlush(any());
+        verify(repository, never()).claim(any(), any(), any());
+        verify(repository, never()).delete(any());
+        verify(repository, never()).releaseClaim(any());
+    }
+
+    @Test
+    void confirmRejectsReusingAnIdempotencyKeyWithADifferentDestinationOnAnUnlinkedReservation() {
+        ScheduledTransfer unlinked = unlinkedTransfer(null);
+        when(repository.findByIdempotencyKey(IdempotencyKeyDeriver.derive(PUBLIC_ID, IDEMPOTENCY_KEY).getValue()))
+                .thenReturn(Optional.of(unlinked));
+        ConfirmScheduledTransferCommand differentDestination =
+                confirmBuilder(ScheduledTransferFrequency.MONTHLY).toAccountId(OTHER_SAVINGS_ID).build();
+
+        assertThatThrownBy(() -> service.confirm(jwt(), differentDestination))
+                .isInstanceOf(ScheduledTransferIdempotencyKeyConflictException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferIdempotencyKeyConflictException.CODE);
+        verifyNoInteractions(standingInstructionFineractClient, eventPublisher);
+        verify(repository, never()).claim(any(), any(), any());
+        verify(repository, never()).delete(any());
+        verify(repository, never()).releaseClaim(any());
+    }
+
+    @Test
+    void confirmRejectsReusingAnIdempotencyKeyWithADifferentSourceOnAnUnlinkedReservation() {
+        ScheduledTransfer unlinked = unlinkedTransfer(null);
+        when(repository.findByIdempotencyKey(IdempotencyKeyDeriver.derive(PUBLIC_ID, IDEMPOTENCY_KEY).getValue()))
+                .thenReturn(Optional.of(unlinked));
+        ConfirmScheduledTransferCommand differentSource =
+                confirmBuilder(ScheduledTransferFrequency.MONTHLY).fromAccountId(OTHER_SAVINGS_ID).build();
+
+        assertThatThrownBy(() -> service.confirm(jwt(), differentSource))
+                .isInstanceOf(ScheduledTransferIdempotencyKeyConflictException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferIdempotencyKeyConflictException.CODE);
+        verifyNoInteractions(standingInstructionFineractClient, eventPublisher);
+        verify(repository, never()).claim(any(), any(), any());
+        verify(repository, never()).delete(any());
+        verify(repository, never()).releaseClaim(any());
+    }
+
+    @Test
+    void confirmRejectsReusingAnIdempotencyKeyWithDifferentAccountsWhenAConcurrentConfirmReservedFirst() {
+        String key = IdempotencyKeyDeriver.derive(PUBLIC_ID, IDEMPOTENCY_KEY).getValue();
+        when(repository.findByIdempotencyKey(key)).thenReturn(Optional.empty(), Optional.of(reserved()));
+        when(repository.saveAndFlush(any(ScheduledTransfer.class)))
+                .thenThrow(new DataIntegrityViolationException("uq_scheduled_transfers_idempotency_key"));
+        ConfirmScheduledTransferCommand differentDestination =
+                confirmBuilder(ScheduledTransferFrequency.MONTHLY).toAccountId(OTHER_SAVINGS_ID).build();
+
+        assertThatThrownBy(() -> service.confirm(jwt(), differentDestination))
+                .isInstanceOf(ScheduledTransferIdempotencyKeyConflictException.class)
+                .hasFieldOrPropertyWithValue("code", ScheduledTransferIdempotencyKeyConflictException.CODE);
+        verifyNoInteractions(standingInstructionFineractClient, eventPublisher);
+        verify(repository, never()).claim(any(), any(), any());
+        verify(repository, never()).delete(any());
+        verify(repository, never()).releaseClaim(any());
     }
 
     @Test

@@ -75,6 +75,7 @@ import org.apache.fineract.consumer.scheduledtransfers.command.exception.Schedul
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferBeneficiaryLimitExceededException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferCurrencyMismatchException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferDisabledException;
+import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferIdempotencyKeyConflictException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferInProgressException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferInvalidException;
 import org.apache.fineract.consumer.scheduledtransfers.command.exception.ScheduledTransferNotFoundException;
@@ -452,7 +453,7 @@ public class ScheduledTransfersCommandServiceImpl implements ScheduledTransfersC
         Optional<ScheduledTransfer> existing = transactionTemplate.execute(
                 status -> scheduledTransferCommandRepository.findByIdempotencyKey(key.getValue()));
         if (existing != null && existing.isPresent()) {
-            return claimExisting(existing.get());
+            return claimExisting(existing.get(), fromAccountId, toAccountId);
         }
         try {
             return transactionTemplate.execute(status -> scheduledTransferCommandRepository.saveAndFlush(
@@ -463,11 +464,14 @@ public class ScheduledTransfersCommandServiceImpl implements ScheduledTransfersC
             ScheduledTransfer reservedFirst = transactionTemplate.execute(status -> scheduledTransferCommandRepository
                     .findByIdempotencyKey(key.getValue())
                     .orElseThrow(() -> e));
-            return claimExisting(reservedFirst);
+            return claimExisting(reservedFirst, fromAccountId, toAccountId);
         }
     }
 
-    private ScheduledTransfer claimExisting(ScheduledTransfer transfer) {
+    private ScheduledTransfer claimExisting(ScheduledTransfer transfer, Long fromAccountId, Long toAccountId) {
+        if (!transfer.matchesAccounts(fromAccountId, toAccountId)) {
+            throw new ScheduledTransferIdempotencyKeyConflictException();
+        }
         if (transfer.isLinked()) {
             return transfer;
         }
