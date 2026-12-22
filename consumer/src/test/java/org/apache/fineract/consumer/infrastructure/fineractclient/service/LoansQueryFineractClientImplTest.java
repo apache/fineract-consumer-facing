@@ -19,6 +19,9 @@
 
 package org.apache.fineract.consumer.infrastructure.fineractclient.service;
 
+import static org.apache.fineract.consumer.infrastructure.fineractclient.service.LoansQueryFineractClientImpl.LAST_BOOKED_FIRST;
+import static org.apache.fineract.consumer.infrastructure.fineractclient.service.LoansQueryFineractClientImpl.NEWEST_FIRST;
+import static org.apache.fineract.consumer.infrastructure.fineractclient.service.LoansQueryFineractClientImpl.PAGE_SIZE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -27,6 +30,7 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.stream.LongStream;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.ClientApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.GuarantorsApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoanChargesApi;
@@ -127,27 +131,50 @@ class LoansQueryFineractClientImplTest {
     }
 
     @Test
-    void getTransactionsPagePassesPagingThrough() {
+    void getTransactionsPageAsksForNewestFirst() {
         GetLoansLoanIdTransactionsResponse page = new GetLoansLoanIdTransactionsResponse();
-        when(loanTransactionsApi.retrieveAllLoanTransactions(LOAN_ID, null, 2, 25, SORT)).thenReturn(page);
+        when(loanTransactionsApi.retrieveAllLoanTransactions(
+                LOAN_ID, null, 2, 25, List.of(NEWEST_FIRST, LAST_BOOKED_FIRST))).thenReturn(page);
+
+        GetLoansLoanIdTransactionsResponse result = client.getTransactionsPage(LOAN_ID, 2, 25, null);
+
+        assertThat(result).isSameAs(page);
+    }
+
+    @Test
+    void getTransactionsPageAddsTheIdToTheRequestedOrder() {
+        GetLoansLoanIdTransactionsResponse page = new GetLoansLoanIdTransactionsResponse();
+        when(loanTransactionsApi.retrieveAllLoanTransactions(
+                LOAN_ID, null, 2, 25, List.of(SORT, LAST_BOOKED_FIRST))).thenReturn(page);
 
         GetLoansLoanIdTransactionsResponse result = client.getTransactionsPage(LOAN_ID, 2, 25, SORT);
 
         assertThat(result).isSameAs(page);
-        verify(loanTransactionsApi).retrieveAllLoanTransactions(LOAN_ID, null, 2, 25, SORT);
     }
 
     @Test
-    void getAllTransactionsFetchesFirstPageAtFetchAllSize() {
-        GetLoansLoanIdTransactionsResponse page = new GetLoansLoanIdTransactionsResponse();
-        when(loanTransactionsApi.retrieveAllLoanTransactions(
-                LOAN_ID, null, 0, LoansQueryFineractClientImpl.FETCH_ALL_PAGE_SIZE, SORT)).thenReturn(page);
+    void getAllTransactionsFollowsPagesUntilTheLastOne() {
+        long lastId = 2L * PAGE_SIZE + 1;
+        when(transactionsRequest(0)).thenReturn(page(transactions(1, PAGE_SIZE), 3));
+        when(transactionsRequest(1)).thenReturn(page(transactions(PAGE_SIZE + 1L, lastId - 1), 3));
+        when(transactionsRequest(2)).thenReturn(page(transactions(lastId, lastId), 3));
 
-        GetLoansLoanIdTransactionsResponse result = client.getAllTransactions(LOAN_ID, SORT);
+        assertThat(client.getAllTransactions(LOAN_ID, SORT)).containsExactlyElementsOf(transactions(1, lastId));
+    }
 
-        assertThat(result).isSameAs(page);
-        verify(loanTransactionsApi).retrieveAllLoanTransactions(
-                LOAN_ID, null, 0, LoansQueryFineractClientImpl.FETCH_ALL_PAGE_SIZE, SORT);
+    @Test
+    void getAllTransactionsKeepsATransactionThatMovedToTheNextPageOnce() {
+        when(transactionsRequest(0)).thenReturn(page(transactions(1, PAGE_SIZE), 2));
+        when(transactionsRequest(1)).thenReturn(page(transactions(PAGE_SIZE, PAGE_SIZE + 1L), 2));
+
+        assertThat(client.getAllTransactions(LOAN_ID, SORT)).containsExactlyElementsOf(transactions(1, PAGE_SIZE + 1L));
+    }
+
+    @Test
+    void getAllTransactionsIsEmptyWhenFineractReturnsNothing() {
+        when(transactionsRequest(0)).thenReturn(null);
+
+        assertThat(client.getAllTransactions(LOAN_ID, SORT)).isEmpty();
     }
 
     @Test
@@ -245,5 +272,21 @@ class LoansQueryFineractClientImplTest {
         assertThat(sent.getNumberOfRepayments()).isEqualTo(12);
         assertThat(sent.getExpectedDisbursementDate()).isEqualTo("2026-01-15");
         assertThat(sent.getSubmittedOnDate()).isEqualTo("2026-01-10");
+    }
+
+    private GetLoansLoanIdTransactionsResponse transactionsRequest(int page) {
+        return loanTransactionsApi.retrieveAllLoanTransactions(
+                LOAN_ID, null, page, PAGE_SIZE, List.of(SORT, LAST_BOOKED_FIRST));
+    }
+
+    private static GetLoansLoanIdTransactionsResponse page(
+            List<GetLoansLoanIdTransactionsTransactionIdResponse> transactions, int totalPages) {
+        return new GetLoansLoanIdTransactionsResponse().content(transactions).totalPages(totalPages);
+    }
+
+    private static List<GetLoansLoanIdTransactionsTransactionIdResponse> transactions(long firstId, long lastId) {
+        return LongStream.rangeClosed(firstId, lastId)
+                .mapToObj(id -> new GetLoansLoanIdTransactionsTransactionIdResponse().id(id))
+                .toList();
     }
 }

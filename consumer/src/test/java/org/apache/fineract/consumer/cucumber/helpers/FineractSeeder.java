@@ -46,6 +46,7 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.FixedDepositAccountApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.FixedDepositProductApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoanProductsApi;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoanTransactionsApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.LoansApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.RecurringDepositAccountApi;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.api.RecurringDepositProductApi;
@@ -71,6 +72,7 @@ import org.apache.fineract.consumer.infrastructure.fineractclient.generated.mode
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostFixedDepositProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoanProductsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdRequest;
+import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansLoanIdTransactionsRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostLoansRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsAccountIdRequest;
 import org.apache.fineract.consumer.infrastructure.fineractclient.generated.model.PostRecurringDepositAccountsRequest;
@@ -109,6 +111,7 @@ public class FineractSeeder {
     private static final String APPROVE_COMMAND = "approve";
     private static final String DISBURSE_COMMAND = "disburse";
     private static final String DEPOSIT_COMMAND = "deposit";
+    private static final String REPAYMENT_COMMAND = "repayment";
     private static final String UPDATE_COMMAND = "update";
     private static final int SEED_PAYMENT_TYPE_ID = 2;
     private static final String FIRST_NAME = "Test";
@@ -148,6 +151,7 @@ public class FineractSeeder {
             buildFeignClient(SavingsAccountTransactionsApi.class);
     private static final LoanProductsApi LOAN_PRODUCTS = buildFeignClient(LoanProductsApi.class);
     private static final LoansApi LOANS = buildFeignClient(LoansApi.class);
+    private static final LoanTransactionsApi LOAN_TRANSACTIONS = buildFeignClient(LoanTransactionsApi.class);
     private static final StandingInstructionsApi STANDING_INSTRUCTIONS =
             buildFeignClient(StandingInstructionsApi.class);
     // Fineract codes: savings account type 2, account transfer 1, fixed amount 1, active 1, periodic 1, weeks 1, low 4.
@@ -340,6 +344,17 @@ public class FineractSeeder {
                         .locale(LOCALE)
                         .dateFormat(DATE_FORMAT),
                 DEPOSIT_COMMAND);
+    }
+
+    /** Repays part of a loan on {@code date} and returns the id of the transaction. */
+    public long repayLoan(long loanId, BigDecimal amount, LocalDate date) {
+        return LOAN_TRANSACTIONS.handleCommandsLoanTransaction(loanId,
+                new PostLoansLoanIdTransactionsRequest()
+                        .transactionAmount(amount)
+                        .transactionDate(date.toString())
+                        .locale(LOCALE)
+                        .dateFormat(ISO_DATE_FORMAT),
+                REPAYMENT_COMMAND).getResourceId();
     }
 
     private long createActiveClient(String emailAddress) {

@@ -37,6 +37,12 @@ Feature: Consumer loan reads
     When I get the loan I applied for
     Then there is no next due payment
 
+  Scenario: My loan transactions are listed newest first across pages
+    Given my loan account has repayments, the earliest of them booked last
+    When I page through my loan account transactions
+    Then every transaction is listed once, newest first
+    And a date range lists them in the same order
+
   Scenario: Listing loans without a session is rejected
     When I list loan accounts without a session
     Then the loan request is rejected as unauthorized
