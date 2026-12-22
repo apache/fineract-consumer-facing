@@ -54,6 +54,8 @@ import org.apache.fineract.consumer.authentication.command.exception.RefreshToke
 import org.apache.fineract.consumer.authentication.command.exception.TwoFactorInvalidException;
 import org.apache.fineract.consumer.authentication.command.repository.RefreshTokenCommandRepository;
 import org.apache.fineract.consumer.infrastructure.access.service.JwtDenylist;
+import org.apache.fineract.consumer.infrastructure.audit.data.AuditEventType;
+import org.apache.fineract.consumer.infrastructure.audit.data.NonTransactionalAuditEvent;
 import org.apache.fineract.consumer.infrastructure.configs.AuthenticationProperties;
 import org.apache.fineract.consumer.infrastructure.fineractclient.configs.FineractClientProperties;
 import org.apache.fineract.consumer.infrastructure.jwt.data.IssuedJwt;
@@ -415,7 +417,9 @@ class AuthenticationCommandServiceImplTest {
         void replayedTokenWithinGraceEstablishesForkedSession() {
             RefreshToken replayed = activeToken();
             replayed.rotateTo(SUCCESSOR_ID);
+            RefreshToken activeSuccessor = activeToken();
             when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(activeSuccessor));
             when(principalUserAuthLookup.findById(USER_ID)).thenReturn(boundPrincipal());
             when(clientStandingChecker.isActive(FINERACT_CLIENT_ID)).thenReturn(true);
             when(jwtIssuer.issue(eq(PUBLIC_ID.toString()), anyMap(), eq(PROPERTIES.getAccessTokenTtl())))
@@ -427,6 +431,92 @@ class AuthenticationCommandServiceImplTest {
             assertThat(session.getAccessToken()).isEqualTo("forked-access-token");
             assertThat(session.getRefreshToken()).isNotEqualTo(PRESENTED_REFRESH_TOKEN);
             assertThat(replayed.getRotatedTo()).isEqualTo(SUCCESSOR_ID);
+        }
+
+        @Test
+        void replayedTokenWithinGraceIsRejectedWhenSuccessorWasRevoked() {
+            RefreshToken replayed = activeToken();
+            replayed.rotateTo(SUCCESSOR_ID);
+            RefreshToken revokedSuccessor = activeToken();
+            revokedSuccessor.revoke();
+            when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(revokedSuccessor));
+
+            assertThatThrownBy(() -> service.refresh(command(DEVICE_FINGERPRINT)))
+                    .isInstanceOf(RefreshTokenInvalidException.class);
+            verify(refreshTokenCommandRepository, never()).findByUserId(any());
+            verify(jwtIssuer, never()).issue(anyString(), anyMap(), any());
+            ArgumentCaptor<NonTransactionalAuditEvent> auditCaptor =
+                    ArgumentCaptor.forClass(NonTransactionalAuditEvent.class);
+            verify(eventPublisher).publishEvent(auditCaptor.capture());
+            assertThat(auditCaptor.getValue().getEventType()).isEqualTo(AuditEventType.REFRESH_TOKEN_REJECTED);
+            assertThat(auditCaptor.getValue().getDetails()).containsEntry("reason", "revoked");
+        }
+
+        @Test
+        void replayedTokenWithinGraceFollowsMultiHopActiveSuccessorChain() {
+            long secondSuccessorId = SUCCESSOR_ID + 1;
+            RefreshToken replayed = activeToken();
+            replayed.rotateTo(SUCCESSOR_ID);
+            RefreshToken intermediate = activeToken();
+            intermediate.rotateTo(secondSuccessorId);
+            RefreshToken activeHead = activeToken();
+            when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(intermediate));
+            when(refreshTokenCommandRepository.findById(secondSuccessorId)).thenReturn(Optional.of(activeHead));
+            when(principalUserAuthLookup.findById(USER_ID)).thenReturn(boundPrincipal());
+            when(clientStandingChecker.isActive(FINERACT_CLIENT_ID)).thenReturn(true);
+            when(jwtIssuer.issue(eq(PUBLIC_ID.toString()), anyMap(), eq(PROPERTIES.getAccessTokenTtl())))
+                    .thenReturn(issuedJwt("forked-access-token", PROPERTIES.getAccessTokenTtl()));
+            when(refreshTokenCommandRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+            EstablishedSessionCommandData session = service.refresh(command(DEVICE_FINGERPRINT));
+
+            assertThat(session.getAccessToken()).isEqualTo("forked-access-token");
+        }
+
+        @Test
+        void replayedTokenWithinGraceIsRejectedWhenMultiHopSuccessorHeadWasRevoked() {
+            long secondSuccessorId = SUCCESSOR_ID + 1;
+            RefreshToken replayed = activeToken();
+            replayed.rotateTo(SUCCESSOR_ID);
+            RefreshToken intermediate = activeToken();
+            intermediate.rotateTo(secondSuccessorId);
+            RefreshToken revokedHead = activeToken();
+            revokedHead.revoke();
+            when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(intermediate));
+            when(refreshTokenCommandRepository.findById(secondSuccessorId)).thenReturn(Optional.of(revokedHead));
+
+            assertThatThrownBy(() -> service.refresh(command(DEVICE_FINGERPRINT)))
+                    .isInstanceOf(RefreshTokenInvalidException.class);
+            verify(jwtIssuer, never()).issue(anyString(), anyMap(), any());
+        }
+
+        @Test
+        void replayedTokenWithinGraceIsRejectedWhenSuccessorIsMissing() {
+            RefreshToken replayed = activeToken();
+            replayed.rotateTo(SUCCESSOR_ID);
+            when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.refresh(command(DEVICE_FINGERPRINT)))
+                    .isInstanceOf(RefreshTokenInvalidException.class);
+            verify(jwtIssuer, never()).issue(anyString(), anyMap(), any());
+        }
+
+        @Test
+        void replayedTokenWithinGraceIsRejectedWhenSuccessorIsExpired() {
+            RefreshToken replayed = activeToken();
+            replayed.rotateTo(SUCCESSOR_ID);
+            RefreshToken expiredSuccessor = RefreshToken.issue(USER_ID, OTHER_TOKEN_HASH, DEVICE_FINGERPRINT,
+                    Instant.now().minusSeconds(1));
+            when(refreshTokenCommandRepository.findByTokenHash(anyString())).thenReturn(Optional.of(replayed));
+            when(refreshTokenCommandRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(expiredSuccessor));
+
+            assertThatThrownBy(() -> service.refresh(command(DEVICE_FINGERPRINT)))
+                    .isInstanceOf(RefreshTokenInvalidException.class);
+            verify(jwtIssuer, never()).issue(anyString(), anyMap(), any());
         }
 
         @Test

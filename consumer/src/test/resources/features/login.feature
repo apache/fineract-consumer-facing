@@ -65,6 +65,16 @@ Feature: Consumer login
     Then the refresh is rejected
     When I refresh using the latest refresh cookie
     Then the refresh is rejected
+    When I attempt to refresh using the previous refresh cookie
+    Then the refresh is rejected
+
+  Scenario: Replaying a rotated refresh token within the grace window is rejected after logout
+    When I complete a login successfully
+    And I refresh my session
+    Then I receive a session with an access token and refresh cookie
+    When I log out of my session
+    And I attempt to refresh using the previous refresh cookie
+    Then the refresh is rejected
 
   Scenario: Refreshing from a different device is rejected
     When I complete a login successfully
