@@ -631,6 +631,7 @@
   "error.msg.consumer.openbanking.account.not.found": "खाता नहीं मिला।",
   "error.msg.consumer.authentication.kyc.revoked": "आपका पहचान सत्यापन अब मान्य नहीं है। कृपया सहायता से संपर्क करें।",
   "error.msg.consumer.summary.upstream.unavailable": "खाता सारांश अस्थायी रूप से अनुपलब्ध है।",
+  "error.msg.consumer.transfers.command.insufficient.balance": "इस ट्रांसफ़र के लिए खाते में पर्याप्त राशि नहीं है।",
   "error.msg.consumer.transfers.command.loan.overpayment": "राशि आपके ऋण की बकाया राशि से अधिक है।",
   "error.msg.consumer.transfers.command.loan.not.active": "इस ऋण पर अभी पुनर्भुगतान प्राप्त नहीं किया जा सकता है।",
   "error.msg.consumer.scheduledtransfers.disabled": "इस सेवा पर नियमित ट्रांसफ़र उपलब्ध नहीं हैं।",

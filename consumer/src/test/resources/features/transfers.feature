@@ -52,6 +52,15 @@ Feature: Consumer transfers
     When I initiate a transfer from the other client's savings account
     Then the transfer request is denied as forbidden
 
+  Scenario: Transferring more than my savings account holds is rejected
+    Given another client owns a savings account I registered as a beneficiary
+    When I transfer more money to the beneficiary than my savings account holds
+    Then the transfer request is rejected because of an insufficient balance
+
+  Scenario: Repaying my loan with more than my savings account holds is rejected
+    When I repay more to my loan than my savings account holds
+    Then the transfer request is rejected because of an insufficient balance
+
   Scenario: My transfer history lists a completed savings-to-savings transfer as outgoing
     Given another client owns a savings account I registered as a beneficiary
     When I transfer money from my savings account to the beneficiary

@@ -48,6 +48,7 @@ import org.apache.fineract.consumer.cucumber.helpers.FineractSeeder;
 import org.apache.fineract.consumer.cucumber.helpers.LoginHelper;
 import org.apache.fineract.consumer.cucumber.helpers.RegistrationHelper;
 import org.apache.fineract.consumer.transfers.command.data.TransferConstants;
+import org.apache.fineract.consumer.transfers.command.exception.TransferInsufficientBalanceException;
 import org.apache.fineract.consumer.transfers.command.exception.TransferLoanOverpaymentException;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -61,6 +62,7 @@ public class TransfersSteps {
     private static final BigDecimal DEPOSIT_AMOUNT = new BigDecimal("1000.00");
     private static final BigDecimal TRANSFER_AMOUNT = new BigDecimal("100.00");
     private static final BigDecimal OVERPAYMENT_AMOUNT = new BigDecimal("1000000.00");
+    private static final BigDecimal AMOUNT_ABOVE_BALANCE = DEPOSIT_AMOUNT.add(TRANSFER_AMOUNT);
     private static final String BENEFICIARY_NAME = "Cuke Transfer Beneficiary";
     private static final Integer FIRST_PAGE = 0;
     private static final Integer PAGE_SIZE = 20;
@@ -145,7 +147,24 @@ public class TransfersSteps {
 
     @When("I transfer money from my savings account to the beneficiary")
     public void transferSavingsToBeneficiary() {
-        transferResult = confirmTransferToBeneficiary();
+        transferResult = confirmTransferToBeneficiary(TRANSFER_AMOUNT);
+    }
+
+    @When("I transfer more money to the beneficiary than my savings account holds")
+    public void transferMoreThanSavingsHold() {
+        lastError = captureError(() -> confirmTransferToBeneficiary(AMOUNT_ABOVE_BALANCE));
+    }
+
+    @When("I repay more to my loan than my savings account holds")
+    public void repayLoanWithMoreThanSavingsHold() {
+        lastError = captureError(() -> confirmTransferToLoan(UUID.randomUUID().toString(), AMOUNT_ABOVE_BALANCE));
+    }
+
+    @Then("the transfer request is rejected because of an insufficient balance")
+    public void transferRejectedInsufficientBalance() {
+        assertThat(lastError.status()).isEqualTo(UNPROCESSABLE_ENTITY);
+        assertThat(readCode(lastError.contentUTF8()))
+                .isEqualTo(TransferInsufficientBalanceException.CODE);
     }
 
     @When("I confirm the transfer twice with the same idempotency key")
@@ -186,13 +205,17 @@ public class TransfersSteps {
     }
 
     private TransferCommandData confirmTransferToLoan(String idempotencyKey) {
+        return confirmTransferToLoan(idempotencyKey, TRANSFER_AMOUNT);
+    }
+
+    private TransferCommandData confirmTransferToLoan(String idempotencyKey, BigDecimal amount) {
         mailpit.deleteMessages(user.email());
         TransferChallengeCommandData challenge = transfersApi.initiateTransfer(DEVICE_FINGERPRINT,
                 new InitiateTransferCommandRequest()
                         .fromAccountId(user.savingsAccountId())
                         .toAccountId(user.loanAccountId())
                         .toAccountType(TransferConstants.LOAN_TYPE_NAME)
-                        .amount(TRANSFER_AMOUNT));
+                        .amount(amount));
         String otp = mailpit.waitForOtp(user.email());
         return transfersApi.confirmTransfer(DEVICE_FINGERPRINT, idempotencyKey,
                 new ConfirmTransferCommandRequest()
@@ -201,17 +224,17 @@ public class TransfersSteps {
                         .fromAccountId(user.savingsAccountId())
                         .toAccountId(user.loanAccountId())
                         .toAccountType(TransferConstants.LOAN_TYPE_NAME)
-                        .amount(TRANSFER_AMOUNT));
+                        .amount(amount));
     }
 
-    private TransferCommandData confirmTransferToBeneficiary() {
+    private TransferCommandData confirmTransferToBeneficiary(BigDecimal amount) {
         mailpit.deleteMessages(user.email());
         TransferChallengeCommandData challenge = transfersApi.initiateTransfer(DEVICE_FINGERPRINT,
                 new InitiateTransferCommandRequest()
                         .fromAccountId(user.savingsAccountId())
                         .toAccountId(beneficiaryTarget.savingsAccountId())
                         .toAccountType(TransferConstants.SAVINGS_TYPE_NAME)
-                        .amount(TRANSFER_AMOUNT));
+                        .amount(amount));
         String otp = mailpit.waitForOtp(user.email());
         return transfersApi.confirmTransfer(DEVICE_FINGERPRINT, UUID.randomUUID().toString(),
                 new ConfirmTransferCommandRequest()
@@ -220,7 +243,7 @@ public class TransfersSteps {
                         .fromAccountId(user.savingsAccountId())
                         .toAccountId(beneficiaryTarget.savingsAccountId())
                         .toAccountType(TransferConstants.SAVINGS_TYPE_NAME)
-                        .amount(TRANSFER_AMOUNT));
+                        .amount(amount));
     }
 
     @Then("the transfer is accepted with a transfer id")
