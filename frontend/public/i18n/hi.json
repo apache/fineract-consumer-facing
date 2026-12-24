@@ -64,7 +64,8 @@
       "noTransactions": "कोई लेन-देन नहीं।"
     },
     "transaction": {
-      "title": "लेन-देन {{id}}"
+      "title": "लेन-देन {{id}}",
+      "reversed": "वापस किया गया"
     }
   },
   "auth": {

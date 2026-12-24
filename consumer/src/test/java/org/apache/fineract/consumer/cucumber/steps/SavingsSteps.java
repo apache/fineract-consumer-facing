@@ -20,6 +20,7 @@
 package org.apache.fineract.consumer.cucumber.steps;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import feign.FeignException;
 import io.cucumber.java.en.Given;
@@ -36,6 +37,7 @@ import org.apache.fineract.consumer.client.model.SavingsAccountListItemQueryData
 import org.apache.fineract.consumer.client.model.SavingsAccountQueryData;
 import org.apache.fineract.consumer.client.model.SavingsApplicationCommandData;
 import org.apache.fineract.consumer.client.model.SavingsChargeQueryData;
+import org.apache.fineract.consumer.client.model.SavingsTransactionQueryData;
 import org.apache.fineract.consumer.client.model.SavingsTransactionQueryResponse;
 import org.apache.fineract.consumer.client.model.SubmitSavingsApplicationCommandRequest;
 import org.apache.fineract.consumer.client.model.WithdrawSavingsApplicationCommandRequest;
@@ -68,6 +70,8 @@ public class SavingsSteps {
     private SavingsQueryControllerApi savingsApi;
     private SavingsCommandControllerApi savingsCommandApi;
     private long foreignSavingsId;
+    private long depositId;
+    private long undoneDepositId;
 
     private List<SavingsAccountListItemQueryData> listResult;
     private SavingsAccountQueryData accountResult;
@@ -120,7 +124,13 @@ public class SavingsSteps {
 
     @Given("my savings account has a deposit")
     public void savingsAccountHasDeposit() {
-        fineractSeeder.depositToSavings(user.savingsAccountId(), DEPOSIT_AMOUNT);
+        depositId = fineractSeeder.depositToSavings(user.savingsAccountId(), DEPOSIT_AMOUNT);
+    }
+
+    @Given("my savings account has a deposit that the bank has undone")
+    public void savingsAccountHasUndoneDeposit() {
+        undoneDepositId = fineractSeeder.depositToSavings(user.savingsAccountId(), DEPOSIT_AMOUNT);
+        fineractSeeder.undoDeposit(user.savingsAccountId(), undoneDepositId);
     }
 
     @When("I list my savings account charges")
@@ -140,6 +150,14 @@ public class SavingsSteps {
         assertThat(chargesResult).allSatisfy(charge -> assertThat(charge.getCurrency()).isNotBlank());
         assertThat(transactionsResult.getContent()).isNotEmpty()
                 .allSatisfy(transaction -> assertThat(transaction.getCurrency()).isNotBlank());
+    }
+
+    @Then("only the undone deposit is marked as reversed")
+    public void onlyUndoneDepositIsReversed() {
+        assertThat(transactionsResult.getContent())
+                .extracting(SavingsTransactionQueryData::getId, SavingsTransactionQueryData::getReversed)
+                .containsExactlyInAnyOrder(tuple(depositId, false), tuple(undoneDepositId, true));
+        assertThat(savingsApi.getSavingsTransaction(user.savingsAccountId(), undoneDepositId).getReversed()).isTrue();
     }
 
     @When("I list savings accounts without a session")

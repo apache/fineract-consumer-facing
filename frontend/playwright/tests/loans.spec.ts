@@ -353,3 +353,38 @@ test('wrong OTP: surfaces the ConsumerApiError snackbar and stays on the OTP ste
   await expect(page.getByText('Invalid verification code')).toBeVisible();
   await expect(otpField).toBeVisible();
 });
+
+test('loan detail: a reversed transaction is marked and its amounts are struck through', async ({
+  page,
+}) => {
+  await mockResumedSession(page);
+  await mockLoanDetail(page, 'loanStatusType.active');
+  const repayment = { type: 'loanTransactionType.repayment', date: '2026-08-01', currency: 'USD' };
+  await page.route(
+    (url) => url.pathname === `/api/v1/loans/${LOAN_ID}/transactions`,
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: JSON_CONTENT_TYPE,
+        body: JSON.stringify({
+          content: [
+            { ...repayment, id: 11, amount: 100, outstandingLoanBalance: 900, reversed: true },
+            { ...repayment, id: 12, amount: 200, outstandingLoanBalance: 800, reversed: false },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 2,
+          totalPages: 1,
+        }),
+      }),
+  );
+
+  await page.goto(`/loans/${LOAN_ID}`);
+
+  const reversed = page.locator('tr.clickable', { hasText: '$100.00' });
+  await expect(reversed).toContainText('Reversed');
+  await expect(reversed.getByText('$100.00')).toHaveCSS('text-decoration-line', 'line-through');
+  const valid = page.locator('tr.clickable', { hasText: '$200.00' });
+  await expect(valid).not.toContainText('Reversed');
+  await expect(valid.getByText('$200.00')).toHaveCSS('text-decoration-line', 'none');
+});

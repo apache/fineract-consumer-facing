@@ -123,16 +123,35 @@ export class Fineract {
       dateFormat: DATE_FORMAT,
     });
     if (deposit) {
-      await this.post(`savingsaccounts/${savingsId}/transactions?command=deposit`, {
-        transactionAmount: deposit,
+      await this.deposit(savingsId, deposit);
+    }
+    const account = await this.get(`savingsaccounts/${savingsId}`);
+    return { id: savingsId, accountNo: account.accountNo };
+  }
+
+  /** Deposits on the opening date and returns the id of the transaction. */
+  async deposit(savingsId: number, amount: number): Promise<number> {
+    const { resourceId } = await this.post(
+      `savingsaccounts/${savingsId}/transactions?command=deposit`,
+      {
+        transactionAmount: amount,
         transactionDate: START_DATE,
         paymentTypeId: PAYMENT_TYPE_ID,
         locale: LOCALE,
         dateFormat: DATE_FORMAT,
-      });
-    }
-    const account = await this.get(`savingsaccounts/${savingsId}`);
-    return { id: savingsId, accountNo: account.accountNo };
+      },
+    );
+    return resourceId;
+  }
+
+  /** What staff do with a deposit booked by mistake. */
+  async undoDeposit(savingsId: number, transactionId: number): Promise<void> {
+    await this.post(`savingsaccounts/${savingsId}/transactions/${transactionId}?command=undo`, {
+      transactionAmount: 0,
+      transactionDate: START_DATE,
+      locale: LOCALE,
+      dateFormat: DATE_FORMAT,
+    });
   }
 
   /** An approved and disbursed 10,000 USD loan. */

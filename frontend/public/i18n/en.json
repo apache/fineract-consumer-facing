@@ -64,7 +64,8 @@
       "noTransactions": "No transactions."
     },
     "transaction": {
-      "title": "Transaction {{id}}"
+      "title": "Transaction {{id}}",
+      "reversed": "Reversed"
     }
   },
   "auth": {

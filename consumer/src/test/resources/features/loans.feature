@@ -47,6 +47,18 @@ Feature: Consumer loan reads
     When I list loan accounts without a session
     Then the loan request is rejected as unauthorized
 
+  Scenario: A repayment the bank has undone is marked as reversed
+    Given my loan account has a repayment
+    And the bank has undone the repayment
+    When I list my loan account transactions
+    Then only the undone repayment is marked as reversed
+
+  Scenario: A repayment Fineract has booked again is listed once
+    Given my loan account has a repayment
+    And the bank has added a repayment with an earlier date
+    When I list my loan account transactions
+    Then the repayment is listed once, as valid
+
   Scenario: Reading another client's loan account is denied
     Given another client owns a loan account
     When I get the other client's loan account
