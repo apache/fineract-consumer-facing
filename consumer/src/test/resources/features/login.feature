@@ -46,6 +46,19 @@ Feature: Consumer login
     And I verify the same login OTP again
     Then the two-factor verification is rejected
 
+  Scenario: Concurrent verification of the same login OTP succeeds only once
+    When I log in with my correct password
+    And I retrieve the login OTP from Mailpit
+    And I verify the login OTP concurrently
+    Then only one concurrent two-factor verification succeeds
+
+  Scenario: Reaching the failed login OTP attempt cap burns the pending OTP
+    When I log in with my correct password
+    And I retrieve the login OTP from Mailpit
+    And I exhaust the login OTP failed attempt limit
+    And I verify the same login OTP again
+    Then the two-factor verification is rejected
+
   Scenario: A challenge token cannot be used as an access token
     When I log in with my correct password
     Then a protected endpoint rejects the challenge token as an access cookie

@@ -31,10 +31,18 @@ import io.cucumber.java.en.When;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.apache.fineract.consumer.infrastructure.access.data.AuthenticationConstants;
+import org.apache.fineract.consumer.infrastructure.otp.data.OtpConstants;
 import org.apache.fineract.consumer.authentication.command.exception.AuthenticationKycRevokedException;
 import org.apache.fineract.consumer.authentication.command.exception.InvalidCredentialsException;
 import org.apache.fineract.consumer.authentication.command.exception.RefreshTokenInvalidException;
@@ -53,6 +61,8 @@ public class LoginSteps {
     private static final String OTHER_DEVICE_FINGERPRINT = "cucumber-other-device";
     private static final String WRONG_PASSWORD = "Wrong-password-123";
     private static final String WRONG_OTP = "WRONG1";
+    private static final int CONCURRENT_OTP_ATTEMPTS = 8;
+    private static final long CONCURRENT_LATCH_TIMEOUT_SECONDS = 15;
     private static final String SET_COOKIE_HEADER = "set-cookie";
     private static final String EXPECTED_LOGIN_REJECTED = "expected login to be rejected";
     private static final String EXPECTED_TWO_FACTOR_REJECTED = "expected two-factor verification to be rejected";
@@ -76,6 +86,7 @@ public class LoginSteps {
     private String accessToken;
     private String currentRefreshCookie;
     private String previousRefreshCookie;
+    private List<AuthResponse> concurrentResponses;
 
     @Given("a registered and bound user exists")
     public void registeredAndBoundUser() {
@@ -149,6 +160,58 @@ public class LoginSteps {
             fail(EXPECTED_TWO_FACTOR_REJECTED);
         } catch (FeignException e) {
             lastResponse = toAuthResponse(e);
+        }
+    }
+
+    @When("I verify the login OTP concurrently")
+    public void verifyLoginOtpConcurrently() throws Exception {
+        CountDownLatch ready = new CountDownLatch(CONCURRENT_OTP_ATTEMPTS);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<AuthResponse>> futures = new ArrayList<>(CONCURRENT_OTP_ATTEMPTS);
+        ExecutorService executor = Executors.newFixedThreadPool(CONCURRENT_OTP_ATTEMPTS);
+        try {
+            for (int i = 0; i < CONCURRENT_OTP_ATTEMPTS; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(CONCURRENT_LATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+                    try {
+                        return toAuthResponse(authClient.verifyTwoFactor(challengeToken, otpToken, DEVICE_FINGERPRINT));
+                    } catch (FeignException e) {
+                        return toAuthResponse(e);
+                    }
+                }));
+            }
+            assertThat(ready.await(CONCURRENT_LATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            List<AuthResponse> results = new ArrayList<>(CONCURRENT_OTP_ATTEMPTS);
+            for (Future<AuthResponse> future : futures) {
+                results.add(future.get(CONCURRENT_LATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            }
+            concurrentResponses = results;
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Then("only one concurrent two-factor verification succeeds")
+    public void onlyOneConcurrentTwoFactorVerificationSucceeds() {
+        long succeeded = concurrentResponses.stream().filter(r -> r.status() == 200).count();
+        List<AuthResponse> rejected = concurrentResponses.stream().filter(r -> r.status() != 200).toList();
+        assertThat(succeeded)
+                .as("expected exactly 1 of %d concurrent OTP verifications to succeed", CONCURRENT_OTP_ATTEMPTS)
+                .isEqualTo(1L);
+        assertThat(rejected).hasSize(CONCURRENT_OTP_ATTEMPTS - 1);
+        assertThat(rejected).allSatisfy(response -> {
+            assertThat(response.status()).isEqualTo(401);
+            assertThat(response.body().path("code").asString()).isEqualTo(TwoFactorInvalidException.CODE);
+        });
+    }
+
+    @When("I exhaust the login OTP failed attempt limit")
+    public void exhaustLoginOtpFailedAttemptLimit() {
+        for (int attempt = 0; attempt < OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS; attempt++) {
+            verifyWrongLoginOtp();
+            twoFactorRejected();
         }
     }
 

@@ -32,11 +32,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import org.apache.fineract.consumer.infrastructure.audit.data.AuditEventType;
+import org.apache.fineract.consumer.infrastructure.audit.data.NonTransactionalAuditEvent;
 import org.apache.fineract.consumer.infrastructure.exception.AbstractConsumerException;
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpConstants;
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpDestination;
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpPurpose;
+import org.apache.fineract.consumer.infrastructure.otp.data.OtpValidationOutcome;
 import org.apache.fineract.consumer.infrastructure.otp.data.PendingOtp;
 import org.apache.fineract.consumer.infrastructure.otp.exception.OtpDestinationInvalidException;
 import org.apache.fineract.consumer.infrastructure.otp.exception.OtpTokenInvalidException;
@@ -106,130 +108,130 @@ class OtpServiceImplTest {
     }
 
     @Test
-    void validateOtpAcceptsCaseInsensitiveTokenAndDeletes() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
+    void validateOtpAcceptsCaseInsensitiveTokenAtomically() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.VALID);
 
         service.validateOtp(PUBLIC_ID, PURPOSE, TOKEN.toLowerCase(Locale.ROOT));
 
-        verify(otpRepository).deletePendingOtp(PUBLIC_ID, PURPOSE);
+        verify(otpRepository).validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
+        verify(eventPublisher, never()).publishEvent(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void validateOtpRejectsWrongToken() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
+    void validateOtpRejectsWrongTokenAndAuditsValidationFailed() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, WRONG_TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.INVALID);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN))
                 .isInstanceOf(OtpTokenInvalidException.class);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        assertPublishedAuditEvent(AuditEventType.OTP_VALIDATION_FAILED);
     }
 
     @Test
-    void validateOtpKeepsOtpAliveBelowAttemptCapAndAcceptsCorrectToken() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
-        AtomicLong failedAttempts = new AtomicLong();
-        when(otpRepository.recordFailedValidationAttempt(PUBLIC_ID, PURPOSE))
-                .thenAnswer(invocation -> failedAttempts.incrementAndGet());
+    void validateOtpRejectsAndAuditsAttemptsExceededAtCap() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, WRONG_TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.ATTEMPTS_EXCEEDED);
 
-        for (int attempt = 1; attempt < OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS; attempt++) {
-            assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN))
-                    .isInstanceOf(OtpTokenInvalidException.class);
-        }
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+        assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN))
+                .isInstanceOf(OtpTokenInvalidException.class);
 
-        service.validateOtp(PUBLIC_ID, PURPOSE, TOKEN);
-
-        verify(otpRepository).deletePendingOtp(PUBLIC_ID, PURPOSE);
+        assertPublishedAuditEvent(AuditEventType.OTP_ATTEMPTS_EXCEEDED);
     }
 
     @Test
-    void validateOtpInvalidatesPendingOtpOnFinalFailedAttempt() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
-        AtomicLong failedAttempts = new AtomicLong();
-        when(otpRepository.recordFailedValidationAttempt(PUBLIC_ID, PURPOSE))
-                .thenAnswer(invocation -> failedAttempts.incrementAndGet());
-
-        for (int attempt = 1; attempt <= OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS; attempt++) {
-            assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN))
-                    .isInstanceOf(OtpTokenInvalidException.class);
-        }
-
-        assertThat(failedAttempts.get()).isEqualTo(OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
-        verify(otpRepository).deletePendingOtp(PUBLIC_ID, PURPOSE);
-    }
-
-    @Test
-    void validateOtpRejectsMissingOtp() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(null);
+    void validateOtpRejectsMissingOtpAndAuditsValidationFailed() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.MISSING);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, TOKEN))
                 .isInstanceOf(OtpTokenInvalidException.class);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        assertPublishedAuditEvent(AuditEventType.OTP_VALIDATION_FAILED);
     }
 
     @Test
-    void validateOtpWithSupplierThrowsSuppliedExceptionAndCountsFailedAttempt() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
-        when(otpRepository.recordFailedValidationAttempt(PUBLIC_ID, PURPOSE)).thenReturn(1L);
+    void validateOtpWithSupplierThrowsSuppliedExceptionOnInvalid() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, WRONG_TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.INVALID);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN, StepUpTestException::new))
                 .isInstanceOf(StepUpTestException.class);
-        verify(otpRepository).recordFailedValidationAttempt(PUBLIC_ID, PURPOSE);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        assertPublishedAuditEvent(AuditEventType.OTP_VALIDATION_FAILED);
     }
 
     @Test
-    void validateOtpWithSupplierInvalidatesPendingOtpAtAttemptCap() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
-        when(otpRepository.recordFailedValidationAttempt(PUBLIC_ID, PURPOSE))
-                .thenReturn((long) OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
+    void validateOtpWithSupplierThrowsSuppliedExceptionAndAuditsAttemptsExceeded() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, WRONG_TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.ATTEMPTS_EXCEEDED);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, WRONG_TOKEN, StepUpTestException::new))
                 .isInstanceOf(StepUpTestException.class);
-        verify(otpRepository).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        assertPublishedAuditEvent(AuditEventType.OTP_ATTEMPTS_EXCEEDED);
     }
 
     @Test
-    void validateOtpWithSupplierAcceptsCorrectTokenAndDeletes() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
+    void validateOtpWithSupplierAcceptsValidToken() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.VALID);
 
         service.validateOtp(PUBLIC_ID, PURPOSE, TOKEN, StepUpTestException::new);
 
-        verify(otpRepository).deletePendingOtp(PUBLIC_ID, PURPOSE);
+        verify(otpRepository).validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
+        verify(eventPublisher, never()).publishEvent(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void validateOtpWithSupplierRejectsMissingOtpWithoutCountingAttempts() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(null);
+    void validateOtpWithSupplierRejectsMissingOtp() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, sha256Hex(PURPOSE, TOKEN),
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.MISSING);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, TOKEN, StepUpTestException::new))
                 .isInstanceOf(StepUpTestException.class);
-        verify(otpRepository, never()).recordFailedValidationAttempt(PUBLIC_ID, PURPOSE);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        assertPublishedAuditEvent(AuditEventType.OTP_VALIDATION_FAILED);
     }
 
     @Test
-    void validateOtpRejectsNullToken() {
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
+    void validateOtpPassesEmptyHashForNullToken() {
+        when(otpRepository.validateAndConsume(PUBLIC_ID, PURPOSE, "",
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.INVALID);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, PURPOSE, null))
                 .isInstanceOf(OtpTokenInvalidException.class);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, PURPOSE);
+
+        verify(otpRepository).validateAndConsume(PUBLIC_ID, PURPOSE, "",
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
+        assertPublishedAuditEvent(AuditEventType.OTP_VALIDATION_FAILED);
     }
 
     @Test
-    void aCodeMintedForOnePurposeDoesNotValidateForAnother() {
-        // The slot the other ceremony would read, holding the hash this ceremony stored: even with
-        // the key confusion undone, the hash itself must not carry over.
-        when(otpRepository.getPendingTokenHash(PUBLIC_ID, OTHER_PURPOSE)).thenReturn(sha256Hex(PURPOSE, TOKEN));
+    void aCodeMintedForOnePurposeHashesDifferentlyForAnother() {
+        String otherPurposeHash = sha256Hex(OTHER_PURPOSE, TOKEN);
+        assertThat(otherPurposeHash).isNotEqualTo(sha256Hex(PURPOSE, TOKEN));
+        when(otpRepository.validateAndConsume(PUBLIC_ID, OTHER_PURPOSE, otherPurposeHash,
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS))
+                .thenReturn(OtpValidationOutcome.INVALID);
 
         assertThatThrownBy(() -> service.validateOtp(PUBLIC_ID, OTHER_PURPOSE, TOKEN))
                 .isInstanceOf(OtpTokenInvalidException.class);
-        verify(otpRepository, never()).deletePendingOtp(PUBLIC_ID, OTHER_PURPOSE);
-    }
 
-    @Test
-    void theSameCodeHashesDifferentlyPerPurpose() {
-        assertThat(sha256Hex(PURPOSE, TOKEN)).isNotEqualTo(sha256Hex(OTHER_PURPOSE, TOKEN));
+        verify(otpRepository).validateAndConsume(PUBLIC_ID, OTHER_PURPOSE, otherPurposeHash,
+                OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
     }
 
     @Test
@@ -240,6 +242,12 @@ class OtpServiceImplTest {
         // be talked into reading out for something else.
         verify(otpEmailDeliveryService).deliver(eq(EMAIL), org.mockito.ArgumentMatchers.anyString(),
                 eq(OTHER_PURPOSE));
+    }
+
+    private void assertPublishedAuditEvent(AuditEventType expectedType) {
+        ArgumentCaptor<NonTransactionalAuditEvent> captor = ArgumentCaptor.forClass(NonTransactionalAuditEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().getEventType()).isEqualTo(expectedType);
     }
 
     private static final class StepUpTestException extends AbstractConsumerException {

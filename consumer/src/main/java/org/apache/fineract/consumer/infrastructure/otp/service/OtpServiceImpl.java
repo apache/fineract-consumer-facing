@@ -35,6 +35,7 @@ import org.apache.fineract.consumer.infrastructure.exception.AbstractConsumerExc
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpConstants;
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpDestination;
 import org.apache.fineract.consumer.infrastructure.otp.data.OtpPurpose;
+import org.apache.fineract.consumer.infrastructure.otp.data.OtpValidationOutcome;
 import org.apache.fineract.consumer.infrastructure.otp.data.PendingOtp;
 import org.apache.fineract.consumer.infrastructure.otp.exception.OtpDestinationInvalidException;
 import org.apache.fineract.consumer.infrastructure.otp.exception.OtpTokenInvalidException;
@@ -76,24 +77,18 @@ public class OtpServiceImpl implements OtpService {
     @Override
     public void validateOtp(UUID publicId, OtpPurpose purpose, String token,
             Supplier<? extends AbstractConsumerException> onInvalid) {
-        String storedHash = otpRepository.getPendingTokenHash(publicId, purpose);
-        if (token == null || storedHash == null || !storedHash.equals(hashToken(purpose, token))) {
-            boolean attemptsExceeded = false;
-            if (storedHash != null) {
-                long failedAttempts = otpRepository.recordFailedValidationAttempt(publicId, purpose);
-                if (failedAttempts >= OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS) {
-                    otpRepository.deletePendingOtp(publicId, purpose);
-                    attemptsExceeded = true;
-                }
-            }
-            if (attemptsExceeded) {
-                publishOtpEvent(AuditEventType.OTP_ATTEMPTS_EXCEEDED, publicId);
-            } else {
-                publishOtpEvent(AuditEventType.OTP_VALIDATION_FAILED, publicId);
-            }
-            throw onInvalid.get();
+        String submittedHash = token == null ? "" : hashToken(purpose, token);
+        OtpValidationOutcome outcome = otpRepository.validateAndConsume(
+                publicId, purpose, submittedHash, OtpConstants.MAX_OTP_VALIDATION_ATTEMPTS);
+        if (outcome == OtpValidationOutcome.VALID) {
+            return;
         }
-        otpRepository.deletePendingOtp(publicId, purpose);
+        if (outcome == OtpValidationOutcome.ATTEMPTS_EXCEEDED) {
+            publishOtpEvent(AuditEventType.OTP_ATTEMPTS_EXCEEDED, publicId);
+        } else {
+            publishOtpEvent(AuditEventType.OTP_VALIDATION_FAILED, publicId);
+        }
+        throw onInvalid.get();
     }
 
     private void publishOtpEvent(AuditEventType eventType, UUID publicId) {
