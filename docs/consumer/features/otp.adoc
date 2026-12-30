@@ -17,8 +17,8 @@ The code lives at `consumer/src/main/java/org/apache/fineract/consumer/infrastru
 
 * `service/OtpService` and `OtpServiceImpl`: the public contract, `createOtp` and two `validateOtp` overloads.
 * `service/OtpEmailDeliveryService`: sends the code by email through `JavaMailSender` (Spring's SMTP client abstraction).
-* `data/OtpConstants`, `OtpDestination`, `OtpMetadata`, `OtpPurpose`, `PendingOtp`: constants and value objects.
-* `repository/OtpRepository`: Valkey (a Redis-compatible key-value store) persistence via `StringRedisTemplate`.
+* `data/OtpConstants`, `OtpDestination`, `OtpMetadata`, `OtpPurpose`, `OtpValidationOutcome`, `PendingOtp`: constants, enums, and value objects.
+* `repository/OtpRepository`: Valkey (a Redis-compatible key-value store) persistence via `StringRedisTemplate` using server-side Lua scripts for atomic save and check-and-consume.
 * `exception/*`: `OtpTokenInvalidException` (400, `error.msg.consumer.otp.invalid`), `OtpDestinationInvalidException` (400, `error.msg.consumer.otp.delivery.method.invalid`), `OtpDeliveryFailedException` (502, `error.msg.consumer.otp.delivery.failed`).
 
 == Generation, hashing, and storage
@@ -36,22 +36,24 @@ Storage is Valkey only. The OTP code owns no Liquibase changeset and no PostgreS
 |Valkey key |Contents |TTL
 
 |`otp:pending:{purpose}:{publicId}`
-|SHA-256 hex hash of the outstanding code. Written by `savePendingOtp`, which first deletes the attempts counter, so re-issuing a code resets the failure count.
+|SHA-256 hex hash of the outstanding code. Written atomically by `savePendingOtp` via a Valkey Lua script that deletes the attempts counter and sets the pending key in one operation.
 |300 s
 
 |`otp:attempts:{purpose}:{publicId}`
-|Failed-validation counter, incremented per wrong code. The TTL is set when the counter first reaches 1.
-|300 s
+|Failed-validation counter, incremented atomically inside the `validateAndConsume` Lua script per wrong code. Its TTL is bounded to the pending key's remaining TTL (falling back to 300 s if absent).
+|<= 300 s
 |===
 
 `{publicId}` is the user's public UUID and `{purpose}` is `OtpPurpose.keySegment`. One pending code per user *per purpose*: requesting a transfer step-up code no longer disturbs a pending login code, and — the reason the purpose is there at all — a code the user was sent for one ceremony cannot be spent on another. Changing a `keySegment` invalidates the codes in flight for that purpose, which costs the user a resend.
 
 == Verification, TTL, and attempt limits
 
-`validateOtp(publicId, purpose, token)` fetches the stored hash for that purpose, hashes the submitted token, and compares. On success it deletes both keys, making every code single use; the Cucumber suites assert that replaying a verified code is rejected. On failure:
+`validateOtp(publicId, purpose, token)` hashes the submitted token (passing an empty string when `token` is `null`) and runs `OtpRepository.validateAndConsume`, a server-side Valkey Lua script that checks the stored hash, consumes both keys on match, or increments and enforces the failure cap atomically in a single step:
 
-* If a pending hash exists, the attempts counter is incremented. At `MAX_OTP_VALIDATION_ATTEMPTS` (5) failures both keys are deleted, so the pending code is burned and the caller must request a new one.
-* The failure is published as an audit event: `OTP_ATTEMPTS_EXCEEDED` when the cap is hit, otherwise `OTP_VALIDATION_FAILED`. Successful issue publishes `OTP_CHALLENGE_ISSUED`. Event details carry only the user's public UUID, never the code.
+* If no pending hash exists, the script returns `MISSING` without modifying Valkey.
+* If the submitted hash matches, the script deletes both keys and returns `VALID`, guaranteeing strict single-use even under concurrent requests presenting the same code.
+* If the submitted hash does not match, the script increments the attempts counter (binding its TTL to the pending key's remaining TTL on the first failure or if the key lacks a TTL). At `MAX_OTP_VALIDATION_ATTEMPTS` (5) failures both keys are deleted atomically and the script returns `ATTEMPTS_EXCEEDED`, burning the pending code so the caller must request a new one; otherwise it returns `INVALID`.
+* On any non-`VALID` outcome, the failure is published as an audit event: `OTP_ATTEMPTS_EXCEEDED` when the cap is hit, otherwise `OTP_VALIDATION_FAILED`. Successful issue publishes `OTP_CHALLENGE_ISSUED`. Event details carry only the user's public UUID, never the code.
 * The supplied exception is thrown. The default overload throws `OtpTokenInvalidException`; the second overload takes a `Supplier` so each caller surfaces its own flow-specific error (`TwoFactorInvalidException` for login, `TransferStepUpInvalidException` for transfers, and so on) without revealing that an OTP subsystem exists. `TwoFactorInvalidException` responds with HTTP 401; the Angular error interceptor treats a 401 that carries an application error code as a flow error rather than an expired session, so a wrong login OTP does not log the user out.
 
 The time to live is `OtpConstants.OTP_TTL_SECONDS` (300 seconds, 5 minutes), enforced by Valkey key expiry rather than application code. Both the TTL and the attempt cap are compile-time constants, not configuration properties.
@@ -131,13 +133,13 @@ There are no OTP tables. All OTP state is transient and lives in the two Valkey 
 |Suite |Coverage
 
 |`OtpServiceImplTest` (unit, Mockito)
-|Hash stored instead of raw token; raw token delivered by email; unknown delivery method rejected; case-insensitive acceptance and deletion on success; wrong, null, and missing tokens rejected; OTP kept alive below the attempt cap and burned at the fifth failure; the `Supplier` overload throws the supplied exception and enforces the same cap; a hash minted under one purpose does not validate under another, the same code hashes differently per purpose, and the purpose reaches the delivery service.
+|Hash stored instead of raw token; raw token delivered by email; unknown delivery method rejected; case-insensitive acceptance via atomic `validateAndConsume`; wrong, null, missing, and cap-exceeded outcomes audited (`OTP_VALIDATION_FAILED` vs `OTP_ATTEMPTS_EXCEEDED`) and rejected; the `Supplier` overload throws the supplied exception for each failure outcome; the same code hashes differently per purpose, and the purpose reaches the delivery service.
 
 |`OtpRepositoryTest` (unit, mocked `StringRedisTemplate`)
-|Namespaced keys and 300 s TTL on save; save resets the attempts counter; counter increments and gains a TTL on first failure; delete removes both keys; each purpose writes its own slot; purpose key segments are unique and contain no `:`.
+|Atomic Lua script execution for `savePendingOtp` (clears attempts and sets pending key with 300 s TTL); `validateAndConsume` outcome mapping (`MISSING`, `VALID`, `INVALID`, `ATTEMPTS_EXCEEDED`) and defensive checks on null/unexpected return codes and non-positive max attempts; each purpose writes its own slot; purpose key segments are unique and contain no `:`.
 
 |Cucumber (`registration.feature`, `login.feature`, `password.feature`)
-|End-to-end against the real stack: codes are fetched from Mailpit through `MailpitClient` and verified for registration, login, password change, and password reset. Single-use enforcement (replay of a verified code rejected) is asserted for registration and login; wrong-code rejection is asserted for registration, login, and password reset. Purpose binding is asserted in both directions in `password.feature`: a login two-factor code is refused at the password reset, and a password reset code is refused as a login second factor.
+|End-to-end against the real stack: codes are fetched from Mailpit through `MailpitClient` and verified for registration, login, password change, and password reset. Single-use enforcement (both sequential replay and concurrent verification of the same login OTP), attempt-cap burn (5 wrong codes burning a valid pending OTP), and wrong-code rejection are asserted against live Valkey. Purpose binding is asserted in both directions in `password.feature`: a login two-factor code is refused at the password reset, and a password reset code is refused as a login second factor.
 |===
 
 Transfer and beneficiary step-up flows exercise `validateOtp` through their own unit tests with the service mocked; their Cucumber coverage goes through the same Mailpit retrieval path.
