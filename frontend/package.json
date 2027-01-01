@@ -79,7 +79,7 @@
     "jsdom": "^29.1.1",
     "lcov-result-merger": "^6.0.0",
     "lcov-total": "^2.1.1",
-    "monocart-coverage-reports": "^3.2.1",
+    "monocart-coverage-reports": "^3.3.2",
     "prettier": "3.10.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "8.62.1",
